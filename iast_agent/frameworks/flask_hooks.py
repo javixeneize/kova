@@ -8,14 +8,35 @@ from typing import List
 from urllib.parse import urlsplit
 
 from .. import frames, importhook, log, routes
-from ..context import SKIP_HEADERS, RequestContext, Source, begin, end
+from ..context import SKIP_HEADERS, RequestContext, Source, begin, current, end
 from ..errors import IastBlocked
 from ..sinks import responses
-from . import body_source, is_xml, walk_json
+from . import decode_response_body, extract_body_sources, safe_hostname, walk_json
 
 
 def install() -> None:
     importhook.when_imported("flask", _patch)
+
+
+def _wrap_stream(response, ctx: RequestContext):
+    """Keep RequestContext active while a streaming Flask response yields its chunks."""
+    inner = response.response
+
+    class _CtxStream:
+        def __iter__(self):
+            token = begin(ctx)
+            try:
+                for chunk in inner:
+                    yield chunk
+            finally:
+                end(token)
+
+        def close(self):
+            close = getattr(inner, "close", None)
+            if callable(close):
+                close()
+
+    response.response = _CtxStream()
 
 
 def _patch(flask) -> None:
@@ -28,17 +49,21 @@ def _patch(flask) -> None:
     def full_dispatch_request(self, *args, **kwargs):
         routes.report_flask(self)
         token = None
+        ctx = None
         try:
             request = flask.request
-            token = begin(RequestContext(
+            ctx = RequestContext(
                 "flask", request.method, request.path, _sources, stamp=_stamp, route=_route_template,
-            ))
+            )
+            token = begin(ctx)
         except Exception:
             log.exception("could not open the IAST request context")
         try:
             response = original(self, *args, **kwargs)
             if token is not None and _inspect(self, response):
                 return _blocked(self)
+            if ctx is not None and getattr(response, "is_streamed", False) and not getattr(response, "direct_passthrough", False):
+                _wrap_stream(response, ctx)
             return response
         except IastBlocked:
             # Flask re-raises errors that have no handler: answer 403 instead of 500.
@@ -73,7 +98,7 @@ def _stamp():
     import flask
 
     state = flask.request._get_current_object().__dict__
-    return "form" in state, "_cached_data" in state, "_cached_json" in state  # body already read/parsed by app
+    return "form" in state, "files" in state, "_cached_data" in state, "_cached_json" in state
 
 
 def _blocked(app):
@@ -88,11 +113,16 @@ def _inspect(app, response) -> bool:
         req = flask.request
         body = None
         if response.mimetype == "text/html" and not response.is_streamed and not response.direct_passthrough:
-            body = response.get_data(as_text=True)
+            try:
+                raw = response.get_data(as_text=False)
+                body = decode_response_body(raw, response.headers.get("Content-Encoding", ""),
+                                            getattr(response, "charset", None) or "utf-8")
+            except Exception:
+                body = None
         view = app.view_functions.get(req.endpoint) if req.endpoint else None
         return responses.inspect(
             response.status_code, list(response.headers.items()), body,
-            own_host=urlsplit("//" + req.host).hostname or "", secure=req.is_secure,
+            own_host=safe_hostname(req.host), secure=req.is_secure,
             location=frames.code_location(view) if view is not None else None,
         )
     except Exception:
@@ -105,28 +135,53 @@ def _sources() -> List[Source]:
 
     req = flask.request._get_current_object()
     out: List[Source] = []
-    for name, values in req.args.lists():
-        out.extend(Source("query", name, v) for v in values)
-    for name, value in (req.view_args or {}).items():
-        out.append(Source("path", name, value if isinstance(value, str) else str(value)))
+    try:
+        for name, values in req.args.lists():
+            out.extend(Source("query", name, v) for v in values)
+    except Exception:
+        pass
+    try:
+        for name, value in (req.view_args or {}).items():
+            out.append(Source("path", name, value if isinstance(value, str) else str(value)))
+    except Exception:
+        pass
     if "form" in req.__dict__:  # only when the app already read the body
-        for name, values in req.form.lists():
-            out.extend(Source("form", name, v) for v in values)
-    if "_cached_json" in req.__dict__:  # only when the app already parsed JSON
-        out.extend(Source("json", name, v) for name, v in walk_json(req.get_json(silent=True)))
-    elif req.is_json and "_cached_data" in req.__dict__:  # app read raw JSON bytes
         try:
-            out.extend(Source("json", name, v) for name, v in walk_json(json.loads(req.__dict__["_cached_data"])))
-        except ValueError:
+            for name, values in req.form.lists():
+                out.extend(Source("form", name, v) for v in values)
+        except Exception:
             pass
-    elif is_xml(req.mimetype) and "_cached_data" in req.__dict__:  # the app read the body
-        body = body_source(req.__dict__["_cached_data"])
-        if body is not None:
-            out.append(body)
-    for name, value in req.cookies.items():
-        out.append(Source("cookie", name, value))
-    for name, value in req.headers.items():
-        lowered = name.lower()
-        if lowered not in SKIP_HEADERS and not lowered.startswith("sec-"):
-            out.append(Source("header", name, value))
+    if "files" in req.__dict__:
+        try:
+            for name, uploads in req.files.lists():
+                for upload in uploads:
+                    filename = getattr(upload, "filename", None)
+                    if isinstance(filename, str) and filename:
+                        out.append(Source("form", name, filename))
+        except Exception:
+            pass
+    if "_cached_json" in req.__dict__:  # only when the app already parsed JSON
+        try:
+            parsed = req.get_json(silent=True)
+            if parsed is not None:
+                out.extend(Source("json", name, v) for name, v in walk_json(parsed))
+        except Exception:
+            pass
+    elif "_cached_data" in req.__dict__:  # app read raw body bytes
+        try:
+            out.extend(extract_body_sources(req.__dict__["_cached_data"], req.mimetype or ""))
+        except Exception:
+            pass
+    try:
+        for name, value in req.cookies.items():
+            out.append(Source("cookie", name, value))
+    except Exception:
+        pass
+    try:
+        for name, value in req.headers.items():
+            lowered = name.lower()
+            if lowered not in SKIP_HEADERS and not lowered.startswith("sec-"):
+                out.append(Source("header", name, value))
+    except Exception:
+        pass
     return out

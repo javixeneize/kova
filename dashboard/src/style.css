@@ -37,10 +37,10 @@
   --accent-2: #22b8d9;
   --accent-glow: rgba(85, 69, 240, 0.45);
   --brand-text: linear-gradient(100deg, var(--ink) 20%, var(--accent-ink) 90%);
-  --series-1: #e11d48;
-  --series-2: #d97706;
-  --critical: #e11d48;
-  --serious: #ea580c;
+  --series-1: #be123c;
+  --series-2: #b45309;
+  --critical: #be123c;
+  --serious: #c2410c;
   --warning: #b45309;
   --good: #047857;
   --code-bg: #0e1233;
@@ -210,13 +210,13 @@ body,
 .tone-bg { background: color-mix(in srgb, var(--tone) 15%, transparent); }
 .tone-icon { color: var(--tone); }
 
-/* Deterministic vibrant gradients for app avatars */
-.avatar-0 { background: linear-gradient(135deg, #6366f1, #8b5cf6); }
-.avatar-1 { background: linear-gradient(135deg, #0ea5e9, #3b82f6); }
-.avatar-2 { background: linear-gradient(135deg, #10b981, #14b8a6); }
-.avatar-3 { background: linear-gradient(135deg, #f59e0b, #f97316); }
-.avatar-4 { background: linear-gradient(135deg, #ec4899, #f43f5e); }
-.avatar-5 { background: linear-gradient(135deg, #8b5cf6, #ec4899); }
+/* Deterministic vibrant gradients for app avatars (all >= 4.5:1 with white initials) */
+.avatar-0 { background: linear-gradient(135deg, #4f46e5, #7c3aed); }
+.avatar-1 { background: linear-gradient(135deg, #0284c7, #2563eb); }
+.avatar-2 { background: linear-gradient(135deg, #047857, #0f766e); }
+.avatar-3 { background: linear-gradient(135deg, #b45309, #c2410c); }
+.avatar-4 { background: linear-gradient(135deg, #be185d, #be123c); }
+.avatar-5 { background: linear-gradient(135deg, #7c3aed, #be185d); }
 
 /* The logo tile: navy into the electric blue, lit from the top edge like the glass K. */
 .brand-mark {
@@ -424,11 +424,11 @@ body,
 }
 .toast-enter-active,
 .toast-leave-active {
-  transition: transform 200ms ease, opacity 200ms ease;
+  transition: translate 200ms ease, opacity 200ms ease;
 }
 .toast-enter-from,
 .toast-leave-to {
-  transform: translateY(8px);
+  translate: 0 8px;
   opacity: 0;
 }
 

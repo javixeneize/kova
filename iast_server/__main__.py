@@ -27,6 +27,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.host not in _LOCAL:
         if not args.token:
             sys.stderr.write("kova-server: without --token, anyone who reaches this port can send findings.\n")
+        sys.stderr.write("kova-server: --token only protects agent ingestion; put the dashboard behind auth/reverse proxy.\n")
         if not args.allowed_host:
             sys.stderr.write("kova-server: add --allowed-host with the name people will use to open the dashboard.\n")
 

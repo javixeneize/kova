@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import threading
 from importlib.abc import MetaPathFinder
@@ -40,18 +41,20 @@ def _run_pending(name: str, module) -> None:
 
 
 class _LoaderProxy:
-    """Stands in for loaders we cannot patch, such as the class used for frozen modules."""
+    """Wraps a spec's loader without mutating shared loader instances (such as zipimporter)."""
 
     def __init__(self, loader, name: str):
         self._loader = loader
         self._name = name
 
     def create_module(self, spec):
-        return self._loader.create_module(spec)
+        creator = getattr(self._loader, "create_module", None)
+        return creator(spec) if callable(creator) else None
 
     def exec_module(self, module):
         self._loader.exec_module(module)
-        _run_pending(self._name, module)
+        if getattr(module, "__name__", None) == self._name:
+            _run_pending(self._name, module)
 
     def __getattr__(self, attr):
         return getattr(self._loader, attr)
@@ -61,12 +64,20 @@ class _PostImportFinder(MetaPathFinder):
     """Finds hooked modules through the other finders and wraps their loader."""
 
     def __init__(self):
-        self._busy = set()
+        self._local = threading.local()
+
+    def _busy_set(self) -> set:
+        busy = getattr(self._local, "busy", None)
+        if busy is None:
+            busy = set()
+            self._local.busy = busy
+        return busy
 
     def find_spec(self, fullname, path=None, target=None):
-        if fullname not in _pending or fullname in self._busy:
+        busy = self._busy_set()
+        if fullname not in _pending or fullname in busy:
             return None
-        self._busy.add(fullname)
+        busy.add(fullname)
         try:
             spec = None
             for finder in list(sys.meta_path):
@@ -76,23 +87,11 @@ class _PostImportFinder(MetaPathFinder):
                 if spec is not None:
                     break
         finally:
-            self._busy.discard(fullname)
+            busy.discard(fullname)
         loader = getattr(spec, "loader", None)
         if loader is None or not hasattr(loader, "exec_module"):
             return spec
-        if isinstance(loader, type):
-            spec.loader = _LoaderProxy(loader, fullname)
-            return spec
-        original = loader.exec_module
-
-        def exec_module(module):
-            original(module)
-            _run_pending(fullname, module)
-
-        try:
-            loader.exec_module = exec_module
-        except (AttributeError, TypeError):
-            spec.loader = _LoaderProxy(loader, fullname)
+        spec.loader = _LoaderProxy(loader, fullname)
         return spec
 
 
@@ -101,3 +100,12 @@ def _install_finder() -> None:
     if _finder is None:
         _finder = _PostImportFinder()
         sys.meta_path.insert(0, _finder)
+
+
+def _after_fork_in_child() -> None:
+    global _lock
+    _lock = threading.RLock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_in_child)

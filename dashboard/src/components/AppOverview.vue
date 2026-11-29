@@ -44,11 +44,13 @@ const vulnTone = computed(() => {
 })
 const attackItems = computed(() => attackBoxes(props.app || {}))
 const exploited = computed(() => attackItems.value.find((box) => box.key === 'exploited').value)
-// The endpoints no request has run are only worth a word when there are some.
+// The endpoints no request has run are only worth a word when route discovery is active.
+const tracked = computed(() => appMap.value?.stats?.executed != null
+  && (appMap.value?.endpoints || []).some((ep) => ep.discovered))
 const surfaceHint = computed(() => {
   const s = appMap.value?.stats
   if (!s) return 'Mapping exposed routes…'
-  if (s.executed == null) return `${compact(s.vulnerable)} vulnerable · ${compact(s.exploited)} attacked`
+  if (!tracked.value) return `${compact(s.vulnerable)} vulnerable · ${compact(s.exploited)} attacked`
   return s.not_executed ? `${compact(s.executed)} executed · ${compact(s.not_executed)} not executed`
     : `${compact(s.executed)} executed`
 })

@@ -20,7 +20,10 @@ _DANGEROUS = {
     "pty", "runpy", "code", "commands", "webbrowser", "ctypes", "platform", "pickle", "marshal", "types",
     "operator", "functools", "timeit", "bdb", "pdb", "pydoc", "doctest", "codecs", "asyncio",
     "multiprocessing", "urllib", "http", "ssl", "tempfile", "pathlib", "io", "linecache", "tokenize",
-    "inspect", "gc", "signal", "threading",
+    "inspect", "gc", "signal", "threading", "logging", "cProfile", "profile", "venv", "pkgutil", "pip",
+    "setuptools", "antigravity", "pipes", "uuid", "sysconfig", "fileinput", "zipimport", "ensurepip",
+    "xmlrpc", "smtplib", "imaplib", "poplib", "trace", "distutils", "socketserver", "jinja2", "flask",
+    "werkzeug", "django",
 }
 _URLSAFE_B64 = re.compile(r"^[A-Za-z0-9_-]+=*$")
 _STRING_OPS = frozenset({
@@ -35,6 +38,11 @@ def rank(verdict: Optional[str]) -> int:
 
 def _decodings(value: str) -> Iterator[bytes]:
     yield value.encode("utf-8", "surrogateescape")
+    try:
+        latin = value.encode("latin-1")
+        yield latin
+    except UnicodeEncodeError:
+        pass
     padded = value + "=" * (-len(value) % 4)
     try:
         yield base64.b64decode(padded.encode("ascii"), validate=True)

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import CountBoxes from './CountBoxes.vue'
 import FilterMenu from './FilterMenu.vue'
 import Icon from './Icon.vue'
@@ -156,15 +156,20 @@ const filteredApps = computed(() => {
   return copy
 })
 
+let copyTimer = null
+
 async function copyCommand() {
   try {
     await navigator.clipboard.writeText(props.command)
     copied.value = true
-    setTimeout(() => (copied.value = false), 1600)
+    clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => (copied.value = false), 1600)
   } catch {
     // no clipboard access
   }
 }
+
+onBeforeUnmount(() => clearTimeout(copyTimer))
 </script>
 
 <template>
@@ -259,7 +264,7 @@ async function copyCommand() {
         class="app-card card group relative flex cursor-pointer flex-col overflow-hidden p-5"
         tabindex="0"
         @click="emit('open-app', app.service)"
-        @keydown.enter.prevent="emit('open-app', app.service)"
+        @keydown.enter.self.prevent="emit('open-app', app.service)"
       >
         <div class="absolute inset-x-0 top-0 h-1" :class="app.worst ? 'sev-fill sev-' + app.worst : 'bg-good'"></div>
 

@@ -12,6 +12,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Iterable, List, Optional
+from urllib.parse import quote
 
 from . import __version__
 from .reporter import key
@@ -20,6 +21,21 @@ from .rules import RULES
 SEVERITY_ORDER = ("critical", "high", "medium", "low")
 _LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
 _SCORE = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "3.0"}
+
+
+def _safe_int(value, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _escape_sarif_text(value) -> str:
+    """Escape SARIF 2.1.0 §3.11.6 inline markdown/link/placeholder metacharacters."""
+    text = "" if value is None else str(value)
+    for ch in ("\\", "[", "]", "{", "}"):
+        text = text.replace(ch, "\\" + ch)
+    return text
 
 
 def load(path: str) -> List[dict]:
@@ -32,6 +48,8 @@ def load(path: str) -> List[dict]:
                     finding = json.loads(line)
                 except ValueError:
                     continue
+                if not isinstance(finding, dict):
+                    continue
                 k = key(finding)
                 if k not in seen:
                     seen.add(k)
@@ -40,29 +58,41 @@ def load(path: str) -> List[dict]:
         return []
     rank = {severity: i for i, severity in enumerate(SEVERITY_ORDER)}
     findings.sort(key=lambda f: (rank.get(f.get("severity"), len(rank)),
-                                 str((f.get("location") or {}).get("file")),
-                                 (f.get("location") or {}).get("line") or 0))
+                                 str((f.get("location") or {}).get("file") or ""),
+                                 _safe_int((f.get("location") or {}).get("line"), 0)))
     return findings
 
 
 def to_sarif(findings: Iterable[dict], base_dir: Optional[str] = None) -> dict:
     base_dir = base_dir or os.getcwd()
-    rules = [{
+    finding_list = [f for f in findings if isinstance(f, dict)]
+    rules_map = {rule_id: {
         "id": rule_id,
         "name": "".join(word.capitalize() for word in rule_id.split("-")),
         "shortDescription": {"text": rule.title},
-        "fullDescription": {"text": f"{rule.summary} Found at runtime by the IAST agent (CWE-{rule.cwe})."},
+        "fullDescription": {"text": f"{rule.summary} Found at runtime by Kova (CWE-{rule.cwe})."},
         "helpUri": f"https://cwe.mitre.org/data/definitions/{rule.cwe}.html",
         "defaultConfiguration": {"level": _LEVEL[rule.severity]},
         "properties": {"tags": ["security", f"external/cwe/cwe-{rule.cwe}"],
                        "security-severity": _SCORE[rule.severity]},
-    } for rule_id, rule in RULES.items()]
+    } for rule_id, rule in RULES.items()}
+    for f in finding_list:
+        rule_id = str(f.get("rule") or "finding")
+        if rule_id not in rules_map:
+            sev = f.get("severity") if f.get("severity") in _LEVEL else "medium"
+            rules_map[rule_id] = {
+                "id": rule_id,
+                "name": "".join(w.capitalize() for w in rule_id.split("-")) or "Finding",
+                "shortDescription": {"text": rule_id.replace("-", " ").title()},
+                "defaultConfiguration": {"level": _LEVEL[sev]},
+                "properties": {"tags": ["security"], "security-severity": _SCORE[sev]},
+            }
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
         "runs": [{
-            "tool": {"driver": {"name": "iast-agent", "version": __version__, "rules": rules}},
-            "results": [_result(f, base_dir) for f in findings],
+            "tool": {"driver": {"name": "kova", "version": __version__, "rules": list(rules_map.values())}},
+            "results": [_result(f, base_dir) for f in finding_list],
         }],
     }
 
@@ -80,18 +110,20 @@ def _fingerprint(finding: dict, uri: str) -> str:
 def _result(finding: dict, base_dir: str) -> dict:
     location = finding.get("location") or {}
     source = finding.get("source") or {}
+    rule_id = str(finding.get("rule") or "finding")
     uri = _uri(location.get("file") or "", base_dir)
-    text = (f"{finding.get('message')}: {source.get('origin')} value '{source.get('name')}' "
-            f"reached {finding.get('sink')}")
+    text = (f"{_escape_sarif_text(finding.get('message') or rule_id)}: "
+            f"{_escape_sarif_text(source.get('origin'))} value '{_escape_sarif_text(source.get('name'))}' "
+            f"reached {_escape_sarif_text(finding.get('sink'))}")
     if finding.get("blocked"):
         text += " (blocked)"
     return {
-        "ruleId": finding.get("rule"),
+        "ruleId": rule_id,
         "level": _LEVEL.get(finding.get("severity"), "warning"),
         "message": {"text": text},
         "locations": [{"physicalLocation": {
             "artifactLocation": {"uri": uri},
-            "region": {"startLine": max(1, int(location.get("line") or 1))},
+            "region": {"startLine": max(1, _safe_int(location.get("line"), 1))},
         }}],
         "partialFingerprints": {"iastFinding/v2": _fingerprint(finding, uri)},
         "properties": {k: finding.get(k) for k in ("kind", "severity", "confidence", "cwe", "sink", "sink_value",
@@ -100,15 +132,17 @@ def _result(finding: dict, base_dir: str) -> dict:
 
 
 def _uri(path: str, base_dir: str) -> str:
-    if not path:
+    if not path or path == "?" or (path.startswith("<") and path.endswith(">")):
         return "unknown"
     try:
         relative = os.path.relpath(os.path.realpath(path), os.path.realpath(base_dir))
-    except ValueError:
+    except (ValueError, OSError):
         relative = ".."
     if relative != ".." and not relative.startswith(".." + os.sep):
-        return Path(relative).as_posix()
-    return Path(path).as_uri() if os.path.isabs(path) else Path(path).as_posix()
+        return quote(Path(relative).as_posix(), safe="/:@-._~!$&'()*+,;=")
+    if os.path.isabs(path):
+        return Path(path).as_uri()
+    return quote(Path(path).as_posix(), safe="/:@-._~!$&'()*+,;=")
 
 
 def write(findings: List[dict], path: str, base_dir: Optional[str] = None) -> None:

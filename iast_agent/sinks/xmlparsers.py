@@ -62,7 +62,7 @@ def _patch_lxml(etree) -> None:
 
         etree.set_default_parser = set_default_parser
 
-    for name in ("fromstring", "XML", "parse"):
+    for name in ("fromstring", "XML", "parse", "iterparse"):
         function = getattr(etree, name, None)
         if function is not None:
             setattr(etree, name, _lxml_parse(function, f"lxml.etree.{name}", unsafe))

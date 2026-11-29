@@ -68,7 +68,7 @@ def _patch(hashlib) -> None:
         label = _WEAK.get(str(name).lower().replace("-", "").replace("_", ""))
         initial = _check(label, f"hashlib.new('{name}')", args, kwargs) if label else None
         digest = original_new(name, *args, **kwargs)
-        if label and kwargs.get("usedforsecurity", True) is not False:
+        if label and current() is not None and not busy() and kwargs.get("usedforsecurity", True) is not False:
             return _HashProxy(digest, label, f"hashlib.new('{name}')", initial or b"")
         return digest
 
@@ -81,7 +81,7 @@ def _wrap(original, label: str, sink: str):
     def constructor(*args, **kwargs):
         initial = _check(label, sink, args, kwargs)
         digest = original(*args, **kwargs)
-        if kwargs.get("usedforsecurity", True) is not False:
+        if current() is not None and not busy() and kwargs.get("usedforsecurity", True) is not False:
             return _HashProxy(digest, label, sink, initial or b"")
         return digest
 

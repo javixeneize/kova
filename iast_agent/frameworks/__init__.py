@@ -2,38 +2,138 @@
 
 from __future__ import annotations
 
+from collections import deque
 from email.parser import BytesParser
 from email.policy import default as _email_policy
+import gzip
+import json
 from typing import Iterator, List, Optional, Tuple
+from urllib.parse import urlsplit
+import zlib
 
 from ..context import Source
 from ..detection import xmldoc
 from ..detection.nosql import canonical
 
 _MAX_JSON_VALUES = 500
+_MAX_JSON_NODES = 2000
+_MAX_JSON_DEPTH = 64
+_MAX_JSON_PATH = 256
 _MAX_BODY = 256 * 1024
+_MAX_DECOMPRESS = 1024 * 1024
+
+
+def safe_hostname(host: str) -> str:
+    """Extract hostname from an untrusted Host header or URL without raising on malformed brackets."""
+    if not host:
+        return ""
+    raw = host.strip()
+    target = raw if "://" in raw else ("//" + raw)
+    try:
+        return urlsplit(target).hostname or ""
+    except ValueError:
+        return ""
+
+
+def decode_response_body(raw: bytes, content_encoding: str = "", charset: str = "utf-8") -> str:
+    """Decode an HTML response body, safely decompressing gzip/deflate with a size cap."""
+    if not raw:
+        return ""
+    enc = (content_encoding or "").split(",")[0].strip().lower()
+    data = raw
+    if enc in ("gzip", "x-gzip"):
+        try:
+            decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            data = decomp.decompress(raw[:_MAX_DECOMPRESS], _MAX_DECOMPRESS)
+        except Exception:
+            return ""
+    elif enc == "deflate":
+        try:
+            decomp = zlib.decompressobj()
+            data = decomp.decompress(raw[:_MAX_DECOMPRESS], _MAX_DECOMPRESS)
+        except Exception:
+            try:
+                decomp = zlib.decompressobj(-zlib.MAX_WBITS)
+                data = decomp.decompress(raw[:_MAX_DECOMPRESS], _MAX_DECOMPRESS)
+            except Exception:
+                return ""
+    elif enc and enc != "identity":
+        return ""
+    try:
+        return data[:_MAX_DECOMPRESS].decode(charset or "utf-8", "replace")
+    except LookupError:
+        return data[:_MAX_DECOMPRESS].decode("utf-8", "replace")
+
+
+def extract_body_sources(data, content_type: str = "") -> List[Source]:
+    """Extract JSON, XML or raw body sources resiliently, including when Content-Type is omitted
+    or mismatched (e.g. a view calling json.loads(request.body) on text/plain)."""
+    if not data:
+        return []
+    ct = (content_type or "").split(";")[0].strip().lower()
+    is_json_ct = ct == "application/json" or ct.endswith("+json")
+    raw_bytes = bytes(data) if isinstance(data, (bytes, bytearray, memoryview)) else None
+    text_prefix = ""
+    if raw_bytes is not None:
+        text_prefix = raw_bytes[:64].lstrip().decode("latin-1", "ignore")
+    elif isinstance(data, str):
+        text_prefix = data[:64].lstrip()
+
+    out: List[Source] = []
+    if is_json_ct or text_prefix[:1] in ("{", "["):
+        try:
+            parsed = json.loads(data)
+            out.extend(Source("json", name, v) for name, v in walk_json(parsed))
+            if out:
+                return out
+        except (ValueError, TypeError, RecursionError):
+            pass
+    if is_xml(ct) or text_prefix.startswith("<"):
+        src = body_source(data)
+        if src is not None:
+            out.append(src)
+            return out
+    return out
 
 
 def walk_json(data, path: str = "$") -> Iterator[Tuple[str, str]]:
-    """Every string and number in a JSON document, with its path, up to a limit. An object with
-    keys that start with $, such as {"$ne": null}, is one value too: as MongoDB would get it."""
-    stack = [(path, data)]
-    count = 0
-    while stack and count < _MAX_JSON_VALUES:
-        path, value = stack.pop()
+    """Breadth-first walk of strings, numbers, and MongoDB-style $-operator objects in JSON,
+    bounded by values, total nodes, depth and path length so hostile nesting cannot bypass or DoS."""
+    queue = deque([(path, data, 0)])
+    values = 0
+    visited = 0
+    while queue and values < _MAX_JSON_VALUES and visited < _MAX_JSON_NODES:
+        cur_path, value, depth = queue.popleft()
+        visited += 1
         if isinstance(value, str):
-            count += 1
-            yield path, value
+            values += 1
+            yield cur_path, value
         elif isinstance(value, dict):
-            if any(isinstance(k, str) and k.startswith("$") for k in value):
-                count += 1
-                yield path, canonical(value)
-            stack.extend((f"{path}.{k}", v) for k, v in value.items())
+            has_op = any(isinstance(k, str) and k.startswith("$") for k in value)
+            if has_op:
+                try:
+                    encoded = canonical(value)
+                except (ValueError, RecursionError):
+                    encoded = ""
+                if encoded and len(encoded) <= _MAX_BODY:
+                    values += 1
+                    yield cur_path, encoded
+            if depth < _MAX_JSON_DEPTH:
+                for k, v in value.items():
+                    if visited + len(queue) >= _MAX_JSON_NODES:
+                        break
+                    child_path = f"{cur_path}.{k}" if len(cur_path) < _MAX_JSON_PATH else cur_path
+                    queue.append((child_path, v, depth + 1))
         elif isinstance(value, list):
-            stack.extend((f"{path}[{i}]", v) for i, v in enumerate(value))
+            if depth < _MAX_JSON_DEPTH:
+                for i, v in enumerate(value):
+                    if visited + len(queue) >= _MAX_JSON_NODES:
+                        break
+                    child_path = f"{cur_path}[{i}]" if len(cur_path) < _MAX_JSON_PATH else cur_path
+                    queue.append((child_path, v, depth + 1))
         elif isinstance(value, (int, float)) and not isinstance(value, bool):
-            count += 1
-            yield path, str(value)
+            values += 1
+            yield cur_path, str(value)
 
 
 def parse_cookies(header: str) -> List[Tuple[str, str]]:

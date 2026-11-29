@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS findings (
 );
 CREATE INDEX IF NOT EXISTS findings_by_service ON findings (service, status);
 CREATE TABLE IF NOT EXISTS events (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     finding_id INTEGER NOT NULL,
     service TEXT NOT NULL,
     at REAL NOT NULL,
@@ -330,7 +330,8 @@ class Store:
         } for r in rows]
 
     def list(self, filters: dict, q: str = "", limit: int = 500, sort: str = "severity",
-             order: str = "", vulnerabilities: bool = False, services: Sequence[str] = ()) -> List[dict]:
+             order: str = "", vulnerabilities: bool = False, services: Sequence[str] = (),
+             path: str = "", sink: str = "", exclude_false_positive: bool = False) -> List[dict]:
         """Findings that match. With `vulnerabilities`, one row per vulnerability: an attack on code
         also reported as vulnerable folds into that report, as its `attacks` (attempts),
         `attacks_blocked` and `attack_id`, and its dates widen the row's. `services` keeps the
@@ -341,9 +342,25 @@ class Store:
             if value:
                 where.append(f"{column} = ?")
                 params.append(value)
+        if exclude_false_positive and not filters.get("status"):
+            where.append("status != 'false_positive'")
         if services:
             where.append(f"service IN ({', '.join('?' for _ in services)})")
             params += list(services)
+        if sink:
+            where.append("sink = ?")
+            params.append(sink)
+        path_pattern = None
+        if path:
+            path_pattern = _compile_route_pattern(path)
+            if path_pattern is None:
+                where.append("path = ?")
+                params.append(path)
+            else:
+                prefix = _route_search_path(path)
+                escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                where.append("(path = ? OR path LIKE ? ESCAPE '\\')")
+                params += [path, escaped]
         if q:
             pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             where.append("(file LIKE ? ESCAPE '\\' OR sink LIKE ? ESCAPE '\\' OR sink_value LIKE ? ESCAPE '\\'"
@@ -373,10 +390,15 @@ class Store:
             primary = "occurrences"
         default_dir = "DESC" if sort_key in ("occurrences", "attacks", "last_seen", "first_seen") else "ASC"
         direction = "DESC" if order.lower() == "desc" else ("ASC" if order.lower() == "asc" else default_dir)
-        sql += f" ORDER BY {primary} {direction}, {secondary} LIMIT ?"
-        params.append(max(1, min(int(limit), 2000)))
+        max_rows = max(1, min(int(limit), 2000))
+        sql += f" ORDER BY {primary} {direction}, {secondary}"
+        if path_pattern is None:
+            sql += " LIMIT ?"
+            params.append(max_rows)
         with self._db() as conn:
             rows = [_public(r) for r in conn.execute(sql, params)]
+        if path_pattern is not None:
+            rows = [r for r in rows if r.get("path") == path or path_pattern.match(r.get("path") or "")][:max_rows]
         if vulnerabilities:
             for row in rows:
                 row["last_seen"] = row.pop("seen_last") or row["last_seen"]
@@ -778,9 +800,9 @@ class Store:
                 by_status[r["status"]] = r["n"]
             blocked = conn.execute(f"SELECT COUNT(*) FROM events {scope}{joiner} blocked = 1 AND {_REAL_EVENT}",
                                    params).fetchone()[0]
-            if not blocked:  # findings stored before events existed
-                blocked = conn.execute(f"SELECT COALESCE(SUM(occurrences), 0) FROM findings {scope}{joiner} blocked = 1 "
-                                       "AND status != 'false_positive'", params).fetchone()[0]
+            if not blocked:  # findings stored before events existed or older than event retention
+                blocked = conn.execute(f"SELECT COALESCE(SUM(blocked_count), 0) FROM findings {scope}{joiner} "
+                                       "blocked_count > 0 AND status != 'false_positive'", params).fetchone()[0]
             # Attack vectors: the distinct attacks behind the attempts counted, whatever became of the code.
             exploits = conn.execute(
                 f"SELECT COUNT(DISTINCT finding_id) FROM events {scope}{joiner} kind = 'exploit' AND {_REAL_EVENT}",
@@ -801,7 +823,7 @@ class Store:
                     bucket[r["severity"]] = int(r["n"])
             top_paths = [dict(r) for r in conn.execute(
                 f"SELECT method, path, SUM({_VULN_ROW}) AS open, SUM(kind = 'exploit') AS exploits FROM findings {open_scope} "
-                "GROUP BY method, path ORDER BY open DESC, path LIMIT 5", params)]
+                "GROUP BY method, path HAVING open > 0 ORDER BY open DESC, path LIMIT 5", params)]
             blocked_by_service = {
                 r["service"]: r["n"]
                 for r in conn.execute(f"SELECT service, COUNT(*) AS n FROM events WHERE blocked = 1 AND {_REAL_EVENT} "
@@ -873,9 +895,13 @@ class Store:
         count = window // step
         end = (int(now) // step + 1) * step
         start = end - count * step
-        scope, params = (" WHERE service = ?", [service]) if service else ("", [])
+        scope, params = ("WHERE service = ?", [service]) if service else ("", [])
+        joiner = " AND" if scope else " WHERE"
         with self._db() as conn:
-            rows = conn.execute(f"SELECT id, severity, status, first_seen, last_seen FROM findings{scope}", params).fetchall()
+            rows = conn.execute(
+                f"SELECT id, severity, status, first_seen, last_seen FROM findings {scope}{joiner} {_VULN_ROW}",
+                params,
+            ).fetchall()
             changes: Dict[int, list] = {}
             for note in conn.execute("SELECT finding_id, text, created_at FROM notes WHERE kind = 'status' ORDER BY created_at, id"):
                 match = _STATUS_NOTE.match(note["text"] or "")
@@ -884,7 +910,10 @@ class Store:
         buckets = [{"start": start + i * step, **dict.fromkeys(SEVERITIES, 0)} for i in range(count)]
         edges = [_iso(min(b["start"] + step, now)) for b in buckets]  # each bucket as it stood when it ended
         for row in rows:
-            timeline = [(row["first_seen"], "open"), *changes.get(row["id"], [])]
+            history = changes.get(row["id"], [])
+            # A finding born triaged via twin inheritance has no status note: start it at its current status.
+            initial_status = row["status"] if (not history and row["status"] != "open") else "open"
+            timeline = [(row["first_seen"], initial_status), *history]
             if row["status"] == "open" and timeline[-1][1] != "open":
                 timeline.append((row["last_seen"], "open"))  # fixed, then reported again
             severity = row["severity"] if row["severity"] in SEVERITIES else "low"

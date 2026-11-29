@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
-import { SEVERITY, ago, methodClass, origin, rule } from '../format'
+import { SEVERITY, ago, exactDate, methodClass, origin, rule } from '../format'
 
 const props = defineProps({
   reports: { type: Array, default: () => [] },
@@ -28,7 +28,11 @@ const search = ref('')
 
 const STATE = { live: 'Listening', connecting: 'Connecting', reconnecting: 'Reconnecting' }
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-const exact = (iso) => clock.format(new Date(iso))
+const exact = (iso) => {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? String(iso) : clock.format(d)
+}
 
 const rangeLabel = computed(() => RANGES.find((r) => r.key === props.range)?.label || props.range)
 
@@ -39,7 +43,7 @@ const visible = computed(() => {
     if (filterKind.value === 'blocked' && !r.blocked) return false
     if (filterKind.value === 'vulnerable' && r.kind !== 'vulnerable') return false
     if (q) {
-      const hay = `${r.rule} ${r.method} ${r.path} ${r.service} ${r.source?.name || ''}`.toLowerCase()
+      const hay = `${r.rule} ${rule(r.rule).label} ${r.method} ${r.path} ${r.service} ${r.source?.name || ''}`.toLowerCase()
       if (!hay.includes(q)) return false
     }
     return true
@@ -69,7 +73,7 @@ const visible = computed(() => {
 
       <label class="relative ml-auto w-full sm:w-56">
         <Icon name="search" class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-2" />
-        <input v-model="search" type="search" placeholder="Filter by rule, path, param…" class="input h-8 w-full pl-9 text-xs" />
+        <input v-model="search" type="search" placeholder="Filter by rule, path, param…" aria-label="Filter stream events" class="input h-8 w-full pl-9 text-xs" />
       </label>
 
       <div class="segmented" role="group" aria-label="Filter stream by kind">
@@ -126,7 +130,7 @@ const visible = computed(() => {
             <span v-if="showService" class="text-[11px] text-muted">· {{ r.service }}</span>
           </div>
         </div>
-        <time class="shrink-0 font-mono text-xs tabular-nums text-ink-2" :datetime="r.at" :title="exact(r.at)">
+        <time class="shrink-0 font-mono text-xs tabular-nums text-ink-2" :datetime="r.at" :title="exactDate(r.at)">
           {{ exact(r.at) }} · {{ ago(r.at, now) }}
         </time>
       </button>
@@ -136,7 +140,16 @@ const visible = computed(() => {
       <span class="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-surface-2 text-accent-ink">
         <Icon name="radio" class="h-5 w-5" />
       </span>
-      <template v-if="range === 'live' && !reports.length">
+      <template v-if="paused && !reports.length">
+        <p class="mt-3.5 text-sm font-medium">Stream is paused</p>
+        <p class="mx-auto mt-1 max-w-md text-xs text-ink-2">
+          {{ buffered ? `${buffered} event${buffered === 1 ? '' : 's'} queued.` : 'New incoming reports are buffered until you resume.' }}
+        </p>
+        <button type="button" class="btn-sm mt-4" @click="emit('toggle-pause')">
+          <Icon name="play" class="h-3.5 w-3.5" />{{ buffered ? `Resume (${buffered})` : 'Resume' }}
+        </button>
+      </template>
+      <template v-else-if="range === 'live' && !reports.length">
         <p class="mt-3.5 text-sm font-medium">Listening for new events…</p>
         <p class="mx-auto mt-1 max-w-md text-xs text-ink-2">
           Incoming reports from active agents will appear here live starting from right now. Want to see past activity instead?

@@ -64,7 +64,8 @@ class RequestContext:
             try:
                 self._sources = [s for s in self._collect() if isinstance(s.value, str) and s.value]
             except Exception:
-                self._sources = []
+                if self._sources is None:
+                    self._sources = []
             self._seen_stamp = stamp
         return self._sources
 

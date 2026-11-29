@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import SeverityChip from './SeverityChip.vue'
 import SinkValue from './SinkValue.vue'
@@ -28,6 +28,7 @@ import { remediation } from '../remediation'
 const props = defineProps({
   finding: { type: Object, required: true },
   variant: { type: String, default: 'vulnerability' }, // vulnerability | attack
+  backLabel: { type: String, default: '' },
   position: { type: String, default: '' },
   canPrev: { type: Boolean, default: false },
   canNext: { type: Boolean, default: false },
@@ -40,6 +41,18 @@ const noteDraft = ref('')
 const statusReason = ref('')
 const copied = ref('') // which copy button just worked
 const body = ref(null)
+const backBtn = ref(null)
+let copyTimer = null
+let previouslyFocused = null
+
+onMounted(() => {
+  previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  backBtn.value?.focus({ preventScroll: true })
+})
+onBeforeUnmount(() => {
+  clearTimeout(copyTimer)
+  if (previouslyFocused?.isConnected) previouslyFocused.focus({ preventScroll: true })
+})
 
 const f = computed(() => props.finding)
 const isExploit = computed(() => f.value.kind === 'exploit')
@@ -49,9 +62,16 @@ const guide = computed(() => remediation(f.value.rule))
 const cwe = computed(() => cweUrl(f.value.cwe))
 const shortFile = computed(() => (f.value.file || '').split(/[\\/]/).pop())
 const notes = computed(() => f.value.notes || [])
-const events = computed(() => f.value.events || [])
-const attacksHere = computed(() => (f.value.related || []).filter((r) => r.kind === 'exploit'))
-const vulnerabilityBehind = computed(() => (f.value.related || []).find((r) => r.kind === 'vulnerable') || null)
+const eventsLoaded = computed(() => Array.isArray(f.value.events))
+const events = computed(() => (eventsLoaded.value ? f.value.events : []))
+const attacksHere = computed(() =>
+  (f.value.related || []).filter((r) => r.kind === 'exploit' && r.status !== 'false_positive'),
+)
+const vulnerabilityBehind = computed(() => {
+  const vulns = (f.value.related || []).filter((r) => r.kind === 'vulnerable')
+  return vulns.find((r) => r.source_origin === f.value.source_origin && r.source_name === f.value.source_name)
+    || vulns[0] || null
+})
 const plural = (n, word) => `${compact(n)} ${word}${n === 1 ? '' : 's'}`
 
 watch(() => props.finding?.id, () => {
@@ -110,7 +130,8 @@ async function copyText(text, key) {
   try {
     await navigator.clipboard.writeText(text || '')
     copied.value = key
-    setTimeout(() => (copied.value = copied.value === key ? '' : copied.value), 1600)
+    clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => (copied.value = copied.value === key ? '' : copied.value), 1600)
   } catch {
     // no clipboard access
   }
@@ -135,8 +156,8 @@ function pickStatus(status) {
     <!-- The way back, and to the neighbours in the list -->
     <header class="shrink-0 border-b border-line bg-surface">
       <div class="mx-auto flex h-14 max-w-7xl items-center gap-2 px-4 sm:px-6 lg:px-7">
-        <button type="button" class="btn-sm" @click="emit('close')">
-          <Icon name="arrow-left" class="h-3.5 w-3.5" />{{ asAttack ? 'Attacks' : 'Vulnerabilities' }}
+        <button ref="backBtn" type="button" class="btn-sm" @click="emit('close')">
+          <Icon name="arrow-left" class="h-3.5 w-3.5" />{{ backLabel || (asAttack ? 'Attacks' : 'Vulnerabilities') }}
         </button>
         <div class="ml-1 flex items-center gap-1.5">
           <button type="button" class="btn-sm px-2" :disabled="!canPrev"
@@ -277,7 +298,8 @@ function pickStatus(status) {
                     </span>
                   </li>
                 </ol>
-                <p v-else class="mt-2 text-xs text-ink-2">Loading the attempts…</p>
+                <p v-else-if="!eventsLoaded" class="mt-2 text-xs text-ink-2">Loading the attempts…</p>
+                <p v-else class="mt-2 text-xs text-ink-2">No attempts in the last 30 days.</p>
                 <p v-if="(f.occurrences || 0) > events.length && events.length" class="mt-1 text-xs text-ink-2">
                   The latest {{ events.length }} are listed.
                 </p>
@@ -463,8 +485,8 @@ function pickStatus(status) {
                       <p class="whitespace-pre-wrap break-words text-ink">{{ n.text }}</p>
                       <p class="mt-1 text-[11px] text-muted" :title="exactDate(n.created_at)">{{ ago(n.created_at, now) }}</p>
                     </div>
-                    <button v-if="n.kind === 'note'" type="button"
-                      class="grid h-6 w-6 shrink-0 place-items-center rounded text-muted hover:bg-surface-3 hover:text-critical"
+                    <button v-if="n.kind === 'note'" type="button" :disabled="busy"
+                      class="grid h-6 w-6 shrink-0 place-items-center rounded text-muted hover:bg-surface-3 hover:text-critical disabled:cursor-not-allowed disabled:opacity-40"
                       title="Delete note" aria-label="Delete note" @click="emit('delete-note', n.id)">
                       <Icon name="trash" class="h-3.5 w-3.5" />
                     </button>

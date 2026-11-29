@@ -29,6 +29,8 @@ export function readUrlState(defaults) {
       rule: params.get('rule') ?? defaults.rule,
       status: params.has('status') ? params.get('status') : defaults.status,
       q: params.get('q') ?? defaults.q,
+      path: params.get('path') ?? defaults.path,
+      sink: params.get('sink') ?? defaults.sink,
       sort: params.get('sort') ?? defaults.sort,
       order: params.get('order') ?? defaults.order,
       apps: service ? '' : params.get('apps') ?? defaults.apps,
@@ -53,6 +55,8 @@ export function writeUrlState({ view, filters, windowKey, findingId }, defaults,
     if (filters.rule) params.set('rule', filters.rule)
     if (filters.status !== defaults.status) params.set('status', filters.status)
     if (filters.q) params.set('q', filters.q)
+    if (filters.path) params.set('path', filters.path)
+    if (filters.sink) params.set('sink', filters.sink)
     if (filters.sort && filters.sort !== defaults.sort) params.set('sort', filters.sort)
     if (filters.order) params.set('order', filters.order)
   }

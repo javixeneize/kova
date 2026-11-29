@@ -67,7 +67,9 @@ const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
 
 export function ago(iso, now = Date.now()) {
   if (!iso) return ''
-  const seconds = Math.round((Date.parse(iso) - now) / 1000)
+  const parsed = Date.parse(iso)
+  if (Number.isNaN(parsed)) return String(iso)
+  const seconds = Math.round((parsed - now) / 1000)
   for (const [unit, size] of [['day', 86400], ['hour', 3600], ['minute', 60]]) {
     if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit)
   }
@@ -203,6 +205,21 @@ export function frameworkLabel(fw) {
   return FRAMEWORKS[(fw || '').toLowerCase()] || fw || ''
 }
 
+function mdCode(value) {
+  const s = String(value ?? '').replace(/[\r\n]+/g, ' ')
+  const runs = s.match(/`+/g)
+  const ticks = '`'.repeat((runs ? Math.max(...runs.map((r) => r.length)) : 0) + 1)
+  const padded = s.startsWith('`') || s.endsWith('`') || (s.startsWith(' ') && s.endsWith(' ') && s.trim()) ? ` ${s} ` : s
+  return `${ticks}${padded}${ticks}`
+}
+
+function mdFence(content, lang = '') {
+  const text = String(content ?? '')
+  const runs = text.match(/`{3,}/g)
+  const fence = '`'.repeat(Math.max(3, runs ? Math.max(...runs.map((r) => r.length)) + 1 : 3))
+  return [`${fence}${lang}`, text, fence]
+}
+
 export function toMarkdownIssue(f, guide) {
   const info = rule(f.rule)
   const attempts = attemptsOf(f)
@@ -210,28 +227,26 @@ export function toMarkdownIssue(f, guide) {
     : `${attempts.exploited} exploited, ${attempts.blocked} blocked`
   const kindLabel = f.kind === 'exploit' ? `Attack (${ended})` : 'Vulnerable code'
   const lines = [
-    `## [${(f.severity || '').toUpperCase()}] ${info.label} in \`${f.service}\``,
+    `## [${(f.severity || '').toUpperCase()}] ${info.label} in ${mdCode(f.service)}`,
     '',
     `- **Classification**: ${kindLabel}${f.cwe ? ` (${f.cwe})` : ''}`,
-    `- **Endpoint**: \`${f.method || '?'} ${f.path || '?'}\``,
-    `- **Location**: \`${f.file}:${f.line}\` in \`${f.function || '?'}\``,
-    `- **Source**: ${origin(f.source_origin)} \`${f.source_name || ''}\``,
-    `- **Sink**: \`${f.sink || '?'}\``,
+    `- **Endpoint**: ${mdCode(`${f.method || '?'} ${f.path || '?'}`)}`,
+    `- **Location**: ${mdCode(`${f.file}:${f.line}`)} in ${mdCode(f.function || '?')}`,
+    `- **Source**: ${origin(f.source_origin)} ${mdCode(f.source_name || '')}`,
+    `- **Sink**: ${mdCode(f.sink || '?')}`,
     `- **Occurrences**: ${f.occurrences || 1} (first seen ${f.first_seen}, last seen ${f.last_seen})`,
     '',
     '### Evidence',
-    '```',
-    f.sink_value || '(none)',
-    '```',
+    ...mdFence(f.sink_value || '(none)'),
   ]
   if (f.source_value) {
-    lines.push('', '### Request Input', '```', f.source_value, '```')
+    lines.push('', '### Request Input', ...mdFence(f.source_value))
   }
   if (f.stack && f.stack.length) {
-    lines.push('', '### Stack Trace', '```', ...f.stack, '```')
+    lines.push('', '### Stack Trace', ...mdFence(f.stack.join('\n')))
   }
   if (guide) {
-    lines.push('', '### Recommended Fix', guide.summary, '', '```python', guide.safe, '```')
+    lines.push('', '### Recommended Fix', guide.summary, '', ...mdFence(guide.safe, 'python'))
   }
   return lines.join('\n')
 }

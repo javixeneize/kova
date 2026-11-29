@@ -3,6 +3,7 @@ once per app instance to the collector so the dashboard can map every exposed en
 
 from __future__ import annotations
 
+import os
 import threading
 import weakref
 from typing import Dict, List, Set
@@ -17,21 +18,22 @@ _SKIP_METHODS = frozenset({"HEAD", "OPTIONS"})
 _MAX_ROUTES = 500
 
 
-def _already_reported(app_obj) -> bool:
+def _is_reported(app_obj) -> bool:
     if not config().collector:
         return True
     with _lock:
         try:
-            if app_obj in _reported_weak:
-                return True
-            _reported_weak.add(app_obj)
-            return False
+            return app_obj in _reported_weak
         except TypeError:
-            key = id(app_obj)
-            if key in _reported_ids:
-                return True
-            _reported_ids.add(key)
-            return False
+            return id(app_obj) in _reported_ids
+
+
+def _mark_reported(app_obj) -> None:
+    with _lock:
+        try:
+            _reported_weak.add(app_obj)
+        except TypeError:
+            _reported_ids.add(id(app_obj))
 
 
 def _send(framework: str, routes: List[dict]) -> None:
@@ -61,7 +63,7 @@ def _entry(method: str, path: str, func=None, handler: str = "") -> dict:
 
 
 def report_flask(app) -> None:
-    if _already_reported(app):
+    if _is_reported(app):
         return
     try:
         items: List[dict] = []
@@ -72,39 +74,50 @@ def report_flask(app) -> None:
             methods = sorted(m for m in (rule.methods or ()) if m not in _SKIP_METHODS) or ["GET"]
             for method in methods:
                 items.append(_entry(method, rule.rule, view, rule.endpoint))
+        _mark_reported(app)
         _send("flask", items)
     except Exception:
         log.exception("could not collect Flask routes")
 
 
 def report_django(resolver) -> None:
-    if _already_reported(resolver):
+    if _is_reported(resolver):
         return
     try:
         items: List[dict] = []
+        visited: Set[int] = set()
 
         def walk(patterns, prefix: str = "") -> None:
             for pattern in patterns:
                 if len(items) >= _MAX_ROUTES:
                     return
+                pid = id(pattern)
+                if pid in visited:
+                    continue
+                visited.add(pid)
                 part = str(getattr(pattern, "pattern", ""))
-                full = "/" + (prefix + part).lstrip("/")
+                # Match Django resolver_match.route: strip nested inner '^' from re_path includes.
+                if prefix and part.startswith("^"):
+                    part = part[1:]
+                combined = prefix + part
+                full = "/" + combined.lstrip("/")
                 nested = getattr(pattern, "url_patterns", None)
                 if nested is not None:
-                    walk(nested, prefix + part)
+                    walk(nested, combined)
                 else:
                     cb = getattr(pattern, "callback", None)
                     name = getattr(pattern, "name", "") or ""
                     items.append(_entry("ANY", full, cb, name))
 
         walk(getattr(resolver, "url_patterns", ()))
+        _mark_reported(resolver)
         _send("django", items)
     except Exception:
         log.exception("could not collect Django routes")
 
 
 def report_starlette(app) -> None:
-    if _already_reported(app):
+    if _is_reported(app):
         return
     try:
         items: List[dict] = []
@@ -131,6 +144,16 @@ def report_starlette(app) -> None:
                     items.append(_entry(method, full, endpoint, name))
 
         walk(getattr(app, "routes", ()))
+        _mark_reported(app)
         _send("starlette", items)
     except Exception:
         log.exception("could not collect Starlette routes")
+
+
+def _after_fork_in_child() -> None:
+    global _lock
+    _lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_in_child)

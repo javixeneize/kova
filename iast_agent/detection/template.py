@@ -12,7 +12,7 @@ _RANK = {None: 0, TEXT: 1, SYNTAX: 2}
 # Require real template syntax rather than bare 2-char delimiters like "{{" that appear in every template.
 # The span between an opener and its closer is bounded: unbounded, a value with many "{{" and no
 # closer took quadratic time, and this runs on request values.
-_SYNTAX = re.compile(r"\{\{\s*[^\s{}]+|\{%\s*[A-Za-z_]|(?:\{\{|\{%|\{#).{1,256}?(?:\}\}|%\}|#\})", re.DOTALL)
+_SYNTAX = re.compile(r"\{\{[-+]?\s*[^\s{}]+|\{%[-+]?\s*[A-Za-z_]|(?:\{\{|\{%|\{#).{1,256}?(?:\}\}|%\}|#\})", re.DOTALL)
 
 
 def rank(verdict: Optional[str]) -> int:

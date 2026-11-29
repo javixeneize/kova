@@ -14,11 +14,13 @@ import time
 import urllib.error
 import urllib.request
 from typing import List, Optional
+from urllib.parse import urlsplit
 
 from . import log
 from .context import guard
 
 _BATCH = 50
+_MAX_RESPONSE_BYTES = 65536
 _lock = threading.Lock()
 _queue: "queue.Queue[dict]" = queue.Queue(maxsize=1000)
 _url: Optional[str] = None
@@ -30,18 +32,52 @@ _hits_unsupported = False
 _route_threads: List[threading.Thread] = []
 
 
+class _NoRedirect(urllib.request.HTTPErrorProcessor):
+    """Never follow redirects when sending telemetry: prevents Bearer token leakage across origins."""
+
+    def http_response(self, request, response):
+        if 300 <= response.code < 400:
+            raise urllib.error.HTTPError(
+                request.full_url, response.code, f"unexpected redirect ({response.code})", response.headers, response
+            )
+        return super().http_response(request, response)
+
+    https_response = http_response
+
+
+_OPENER = urllib.request.OpenerDirector()
+_OPENER.add_handler(urllib.request.HTTPHandler())
+_OPENER.add_handler(urllib.request.HTTPSHandler())
+_OPENER.add_handler(_NoRedirect())
+_OPENER.add_handler(urllib.request.HTTPDefaultErrorHandler())
+
+
+def _validate_url(url: str) -> str:
+    parsed = urlsplit((url or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"collector URL must be http:// or https:// (got {url!r})")
+    return url.strip()
+
+
 def endpoint(collector: str) -> str:
-    return collector.rstrip("/") + "/api/findings"
+    return _validate_url(collector).rstrip("/") + "/api/findings"
 
 
 def routes_endpoint(collector: str) -> str:
-    return collector.rstrip("/") + "/api/routes"
+    return _validate_url(collector).rstrip("/") + "/api/routes"
 
 
 def configure(collector: str, token: str = "") -> None:
     global _url, _token, _atexit_registered
-    _url = endpoint(collector) if collector else None
-    _token = token or ""
+    if collector:
+        try:
+            _url = endpoint(collector)
+        except ValueError:
+            log.exception("ignoring invalid collector URL %r", collector)
+            _url = None
+    else:
+        _url = None
+    _token = (token or "").strip()
     if _url and not _atexit_registered:
         atexit.register(flush)
         _atexit_registered = True
@@ -62,16 +98,16 @@ def send_routes(service: str, framework: str, routes: List[dict]) -> None:
             data = json.dumps(payload, default=str).encode("utf-8")
             req = urllib.request.Request(target, data=data, headers=headers, method="POST")
             with guard():
-                with urllib.request.urlopen(req, timeout=5):
-                    pass
+                with _OPENER.open(req, timeout=5) as resp:
+                    resp.read(_MAX_RESPONSE_BYTES)
         except Exception:
             log.exception("could not send %d route(s) to %s", len(routes), target)
 
     thread = threading.Thread(target=_deliver, name="iast-routes", daemon=True)
     with _lock:
         _route_threads[:] = [t for t in _route_threads if t.is_alive()]
+        thread.start()
         _route_threads.append(thread)
-    thread.start()
 
 
 def wait_for_routes(timeout: float = 5.0) -> None:
@@ -98,8 +134,8 @@ def post_hits(service: str, hits: List[dict]) -> None:
     req = urllib.request.Request(target, data=data, headers=headers, method="POST")
     try:
         with guard():
-            with urllib.request.urlopen(req, timeout=5):
-                pass
+            with _OPENER.open(req, timeout=5) as resp:
+                resp.read(_MAX_RESPONSE_BYTES)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             _hits_unsupported = True
@@ -118,10 +154,15 @@ def send(finding: dict) -> None:
 
 
 def flush(timeout: float = 3.0) -> None:
-    """Give the queue a moment to empty before the process exits."""
+    """Give the queue and route threads a moment to empty before the process exits."""
     deadline = time.monotonic() + timeout
-    while _queue.unfinished_tasks and _thread is not None and _thread.is_alive() and time.monotonic() < deadline:
+    with _lock:
+        q, thread = _queue, _thread
+    while q.unfinished_tasks and thread is not None and thread.is_alive() and time.monotonic() < deadline:
         time.sleep(0.05)
+    remaining = max(0.0, deadline - time.monotonic())
+    if remaining > 0:
+        wait_for_routes(remaining)
 
 
 def post(findings: List[dict], url: Optional[str] = None, token: Optional[str] = None) -> dict:
@@ -129,15 +170,16 @@ def post(findings: List[dict], url: Optional[str] = None, token: Optional[str] =
     target = url or _url
     if not target:
         raise ValueError("no collector configured")
+    target = _validate_url(target)
     headers = {"Content-Type": "application/json"}
-    secret = token if token is not None else _token
+    secret = (token if token is not None else _token).strip()
     if secret:
         headers["Authorization"] = f"Bearer {secret}"
     data = json.dumps(findings, default=str).encode("utf-8")
     req = urllib.request.Request(target, data=data, headers=headers, method="POST")
     with guard():
-        with urllib.request.urlopen(req, timeout=5) as response:
-            return json.loads(response.read() or b"{}")
+        with _OPENER.open(req, timeout=5) as response:
+            return json.loads(response.read(_MAX_RESPONSE_BYTES) or b"{}")
 
 
 def _ensure_worker() -> "queue.Queue[dict]":
@@ -171,3 +213,16 @@ def _work(q: "queue.Queue[dict]") -> None:
         finally:
             for _ in batch:
                 q.task_done()
+
+
+def _after_fork_in_child() -> None:
+    global _lock, _queue, _thread, _pid, _route_threads
+    _lock = threading.Lock()
+    _queue = queue.Queue(maxsize=1000)
+    _thread = None
+    _pid = os.getpid()
+    _route_threads = []
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_in_child)

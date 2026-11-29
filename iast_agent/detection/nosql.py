@@ -66,6 +66,6 @@ def parse_operators(text: str):
         return None
     try:
         document = json.loads(stripped)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return document if has_operator(document) else None

@@ -100,7 +100,7 @@ function clear() {
 }
 
 function open(ep) {
-  if (hasFindings(ep)) emit('filter-path', { path: ep.search_path || ep.path, hasOpen: ep.open > 0 })
+  if (hasFindings(ep)) emit('filter-path', { path: ep.path, hasOpen: ep.open > 0 })
 }
 </script>
 

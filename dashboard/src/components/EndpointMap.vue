@@ -68,7 +68,8 @@ onBeforeUnmount(() => resizer?.disconnect())
 
 const epKey = (ep) => `${ep.method} ${ep.path}`
 // Collectors that count requests per route say which endpoints ran; with older ones nobody knows.
-const tracked = computed(() => props.map?.stats?.executed != null)
+const tracked = computed(() => props.map?.stats?.executed != null
+  && (props.map?.endpoints || []).some((ep) => ep.discovered))
 
 function epState(ep) {
   const open = (ep.findings || []).filter((f) => f.status === 'open')
@@ -208,8 +209,31 @@ const cut = (text, max) => (text.length <= max ? text : `${text.slice(0, max - 1
 const cutStart = (text, max) => (text.length <= max ? text : `…${text.slice(text.length - max + 1)}`)
 const methodWidth = (method) => 12 + method.length * 6.6
 
-const sinkBar = (sink) =>
-  sink.exploits ? 'fill-critical' : sink.open ? 'fill-warning' : 'fill-muted'
+const sinkState = computed(() => {
+  const best = new Map()
+  for (const l of layout.value.links) {
+    const prev = best.get(l.sink)
+    if (!prev || LINK[l.state].order > LINK[prev].order) best.set(l.sink, l.state)
+  }
+  return best
+})
+
+const sinkBar = (sink) => {
+  const st = sinkState.value.get(sink.name)
+  if (st === 'exploited') return 'fill-critical'
+  if (st === 'blocked') return 'fill-serious'
+  if (st === 'vulnerable') return 'fill-warning'
+  return 'fill-muted'
+}
+
+const tipStyle = computed(() => {
+  if (!tip.value) return {}
+  const left = Math.max(8, Math.min(tip.value.x + 14, layout.value.W - 270))
+  const nearBottom = tip.value.y > layout.value.height - 175
+  const top = nearBottom ? Math.max(8, tip.value.y - 165) : tip.value.y + 14
+  return { left: `${left}px`, top: `${top}px` }
+}
+)
 
 function showTip(event, link) {
   const rect = box.value?.getBoundingClientRect()
@@ -224,7 +248,7 @@ function hideTip() {
 }
 
 function pickEndpoint(ep) {
-  emit('filter-path', { path: ep.search_path || ep.path, hasOpen: ep.open > 0 })
+  emit('filter-path', { path: ep.path, hasOpen: ep.open > 0 })
 }
 
 function pickSink(sink) {
@@ -236,6 +260,20 @@ function pickSink(sink) {
 const STYLE_PROPS = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-opacity', 'opacity',
   'font-family', 'font-size', 'font-weight', 'letter-spacing', 'text-transform', 'color']
 
+function toRgbColor(value) {
+  return String(value || '').replace(
+    /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\)/g,
+    (_, r, g, b, a) => {
+      const rr = Math.round(Math.min(1, Math.max(0, Number(r))) * 255)
+      const gg = Math.round(Math.min(1, Math.max(0, Number(g))) * 255)
+      const bb = Math.round(Math.min(1, Math.max(0, Number(b))) * 255)
+      if (a == null) return `rgb(${rr}, ${gg}, ${bb})`
+      const alpha = a.endsWith('%') ? Number(a.slice(0, -1)) / 100 : Number(a)
+      return `rgba(${rr}, ${gg}, ${bb}, ${alpha})`
+    },
+  )
+}
+
 function downloadSvg() {
   const source = svgEl.value
   if (!source) return
@@ -244,7 +282,7 @@ function downloadSvg() {
   const to = [copy, ...copy.querySelectorAll('*')]
   from.forEach((node, i) => {
     const computedStyle = getComputedStyle(node)
-    to[i].setAttribute('style', STYLE_PROPS.map((p) => `${p}:${computedStyle.getPropertyValue(p)}`).join(';'))
+    to[i].setAttribute('style', STYLE_PROPS.map((p) => `${p}:${toRgbColor(computedStyle.getPropertyValue(p))}`).join(';'))
     to[i].removeAttribute('class')
     to[i].removeAttribute('tabindex')
   })
@@ -252,7 +290,7 @@ function downloadSvg() {
   const background = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
   background.setAttribute('width', '100%')
   background.setAttribute('height', '100%')
-  background.setAttribute('fill', getComputedStyle(document.body).backgroundColor)
+  background.setAttribute('fill', toRgbColor(getComputedStyle(document.body).backgroundColor))
   copy.insertBefore(background, copy.firstChild)
   copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
   const blob = new Blob([new XMLSerializer().serializeToString(copy)], { type: 'image/svg+xml;charset=utf-8' })
@@ -383,7 +421,7 @@ function downloadSvg() {
 
       <!-- The line under the pointer -->
       <div v-if="tip" class="glass-pop pointer-events-none absolute z-10 w-64 rounded-xl border border-line px-3 py-2.5 text-xs shadow-pop"
-        :style="{ left: `${Math.min(tip.x + 14, layout.W - 270)}px`, top: `${tip.y + 14}px` }">
+        :style="tipStyle">
         <p class="font-semibold">{{ rule(tip.link.edge.rule).label }}</p>
         <p class="mt-1 break-all font-mono text-[11px] text-ink-2">{{ tip.link.edge.method }} {{ tip.link.edge.path }}</p>
         <p class="break-all font-mono text-[11px] text-ink-2">→ {{ tip.link.edge.sink }}</p>

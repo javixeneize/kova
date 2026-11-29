@@ -5,7 +5,7 @@ from __future__ import annotations
 import codecs
 import re
 
-_MAX_READ = 256 * 1024
+_MAX_READ = 1024 * 1024  # 1 MiB cap so leading padding cannot push <!DOCTYPE> past the scan window
 _EXTERNAL = re.compile(
     r"<!ENTITY\s+(?:%\s*)?[^\s>]+\s+(?:SYSTEM|PUBLIC)\b"   # <!ENTITY x SYSTEM "file:///etc/passwd">
     r"|<!DOCTYPE\s+[^\s>\[]+\s+(?:SYSTEM|PUBLIC)\b",        # <!DOCTYPE r SYSTEM "http://evil/x.dtd">

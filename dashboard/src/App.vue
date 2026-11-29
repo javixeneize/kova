@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   addNote,
   bulkSetStatus,
@@ -34,9 +34,18 @@ import Toasts from './components/Toasts.vue'
 import TopBar from './components/TopBar.vue'
 
 // `apps` narrows the all-apps tabs to some apps (a comma list), as the home's filters pick them.
-const DEFAULT_FILTERS = { severity: '', rule: '', status: 'open', q: '', sort: 'severity', order: '', apps: '' }
+const DEFAULT_FILTERS = { severity: '', rule: '', status: 'open', q: '', path: '', sink: '', sort: 'severity', order: '', apps: '' }
 const STREAM_MAX = 200
 const RANGE_SECONDS = { '15m': 900, '1h': 3600, '24h': 86400, '7d': 7 * 86400 }
+const VIEW_LABELS = {
+  apps: 'Applications',
+  overview: 'Overview',
+  findings: 'Vulnerabilities',
+  attacks: 'Attacks',
+  endpoints: 'Endpoints',
+  map: 'Map',
+  stream: 'Live',
+}
 
 const initial = readUrlState(DEFAULT_FILTERS)
 // 'apps' is the home; every other view is a tab: overview | findings | attacks | stream | endpoints
@@ -54,6 +63,7 @@ const activity = ref(null)
 const findings = ref([])
 const overviewFindings = ref([]) // an app's most severe open vulnerabilities, for its overview
 const attacks = ref([])
+const attackRows = ref([]) // filtered & sorted rows visible in AttacksView, for drawer Prev/Next
 const appMap = ref(null)
 const mapLoading = ref(false)
 const selected = ref(null)
@@ -89,6 +99,7 @@ let clockTimer = null
 let stopListening = null
 let loadSeq = 0
 let streamSeq = 0
+let findingSeq = 0
 let lastLoad = 0
 let refreshQueued = false
 let lastReport = 0
@@ -102,13 +113,15 @@ const totalOpen = computed(() => services.value.reduce((n, s) => n + (s.open || 
 const totalAttacks = computed(() => services.value.reduce((n, s) => n + (s.attacks || 0), 0))
 const currentApp = computed(() => services.value.find((s) => s.service === filters.service) || null)
 const filtered = computed(() =>
-  Boolean(filters.severity || filters.rule || filters.apps || filters.q || filters.status !== 'open'),
+  Boolean(filters.severity || filters.rule || filters.apps || filters.q || filters.path || filters.sink || filters.status !== 'open'),
 )
 const activeChips = computed(() => {
   const chips = []
   if (filters.severity) chips.push({ key: 'severity', label: `Severity: ${SEVERITY[filters.severity]?.label || filters.severity}` })
   if (filters.rule) chips.push({ key: 'rule', label: `Rule: ${rule(filters.rule).label}` })
   if (filters.apps) chips.push({ key: 'apps', label: `Apps: ${filters.apps.split(',').join(', ')}` })
+  if (filters.path) chips.push({ key: 'path', label: `Endpoint: ${filters.path}` })
+  if (filters.sink) chips.push({ key: 'sink', label: `Sink: ${filters.sink}` })
   if (filters.status !== 'open') chips.push({ key: 'status', label: `Status: ${STATUSES[filters.status] || 'Any'}` })
   if (filters.q) chips.push({ key: 'q', label: `Search: "${filters.q}"` })
   return chips
@@ -151,8 +164,11 @@ const showToasts = computed(() => view.value === 'overview' || view.value === 'a
 
 const drawerList = computed(() => {
   if (view.value === 'overview') return overviewFindings.value
-  return mode.value === 'rasp' ? attacks.value : findings.value
+  if (view.value === 'findings') return findings.value
+  if (view.value === 'attacks') return attackRows.value
+  return []
 })
+const drawerBackLabel = computed(() => VIEW_LABELS[view.value] || (drawerMode.value === 'attack' ? 'Attacks' : 'Vulnerabilities'))
 const selectedIndex = computed(() =>
   selected.value ? drawerList.value.findIndex((f) => f.id === selected.value.id) : -1,
 )
@@ -160,11 +176,17 @@ const drawerPosition = computed(() =>
   selectedIndex.value >= 0 ? `${selectedIndex.value + 1} / ${drawerList.value.length}` : '',
 )
 
-const exportFilters = computed(() =>
-  mode.value === 'rasp'
-    ? { service: filters.service, services: filters.service ? '' : filters.apps, kind: 'exploit', status: '' }
-    : { ...filters, apps: '', services: filters.service ? '' : filters.apps },
-)
+const exportFilters = computed(() => {
+  const scopeService = inApp.value ? filters.service : ''
+  const someApps = scopeService ? '' : filters.apps
+  if (mode.value === 'rasp') {
+    return { service: scopeService, services: someApps, kind: 'exploit', status: '', exclude_fp: '1' }
+  }
+  if (view.value === 'findings') {
+    return { ...filters, apps: '', service: scopeService, services: someApps, view: 'vulnerabilities' }
+  }
+  return { service: scopeService, services: someApps, view: 'vulnerabilities' }
+})
 
 function syncUrl(push = false) {
   if (syncingFromUrl) return
@@ -176,6 +198,7 @@ function syncUrl(push = false) {
 }
 
 async function load() {
+  clearTimeout(searchTimer)
   const seq = ++loadSeq
   lastLoad = Date.now()
   const scopeService = inApp.value ? filters.service : ''
@@ -247,7 +270,14 @@ function refreshSoon() {
   }, Math.max(0, 500 - (Date.now() - lastLoad)))
 }
 
-const inScope = (report) => view.value === 'apps' || !filters.service || report.service === filters.service
+function inScope(report) {
+  if (view.value === 'apps') return true
+  if (filters.service) return report.service === filters.service
+  if ((view.value === 'findings' || view.value === 'attacks') && filters.apps) {
+    return filters.apps.split(',').includes(report.service)
+  }
+  return true
+}
 
 async function loadStreamRange(rangeKey) {
   streamRange.value = rangeKey
@@ -260,7 +290,7 @@ async function loadStreamRange(rangeKey) {
   }
   const seconds = RANGE_SECONDS[rangeKey] || 3600
   const since = Date.now() / 1000 - seconds
-  const scopeService = view.value === 'apps' ? '' : filters.service
+  const scopeService = inApp.value ? filters.service : ''
   streamLoading.value = true
   try {
     const list = await getEvents(scopeService, STREAM_MAX, since)
@@ -275,14 +305,19 @@ async function loadStreamRange(rangeKey) {
 }
 
 function resetStream() {
+  ++streamSeq
   streamRange.value = 'live'
   streamEvents.value = []
   pausedBuffer.value = []
+  streamLoading.value = false
+  streamPaused.value = false
 }
 
 function clearStream() {
+  ++streamSeq
   streamEvents.value = []
   pausedBuffer.value = []
+  streamLoading.value = false
 }
 
 function onReports(reports) {
@@ -332,21 +367,25 @@ function dismissToast(id) {
 // `variant` says how the drawer tells the finding ('vulnerability' or 'attack'); without one the
 // page decides: attacks on the Attacks and Live tabs, vulnerabilities everywhere else.
 async function openFinding(id, preview = null, variant = null) {
-  drawerVariant.value = variant
-  if (preview) selected.value = { notes: [], ...preview }
-  syncUrl(false)
+  const seq = ++findingSeq
+  if (preview) {
+    drawerVariant.value = variant
+    selected.value = { notes: [], ...preview }
+    syncUrl(false)
+  }
   try {
     const full = await getFinding(id)
-    if (!preview || selected.value?.id === id) {
-      selected.value = full
-      syncUrl(false)
-    }
+    if (seq !== findingSeq) return
+    drawerVariant.value = variant
+    selected.value = full
+    syncUrl(false)
   } catch (e) {
-    error.value = `Could not open the finding (${e.message}).`
+    if (seq === findingSeq) error.value = `Could not open the finding (${e.message}).`
   }
 }
 
 function closeDrawer() {
+  ++findingSeq
   selected.value = null
   drawerVariant.value = null
   syncUrl(false)
@@ -360,7 +399,7 @@ function stepFinding(delta) {
 }
 
 function setLive(state) {
-  const back = state === 'live' && live.value !== 'live'
+  const back = state === 'live' && live.value === 'reconnecting'
   live.value = state
   clearInterval(refreshTimer)
   refreshTimer = setInterval(load, state === 'live' ? 60000 : 5000)
@@ -446,11 +485,25 @@ async function confirmPurgeService() {
   try {
     await deleteService(target)
     confirmDeleteService.value = null
+    lastReport = 0
+    streamEvents.value = streamEvents.value.filter((r) => r.service !== target)
+    pausedBuffer.value = pausedBuffer.value.filter((r) => r.service !== target)
+    toasts.value = toasts.value.filter((t) => t.report.service !== target)
     if (filters.service === target) {
       filters.service = ''
+      activity.value = null
+      overviewFindings.value = []
+      findings.value = []
+      attacks.value = []
+      attackRows.value = []
+      appMap.value = null
       view.value = 'apps'
     }
-    if (selected.value?.service === target) selected.value = null
+    if (selected.value?.service === target) {
+      ++findingSeq
+      selected.value = null
+      drawerVariant.value = null
+    }
     await load()
   } catch (e) {
     error.value = `Could not delete service (${e.message}).`
@@ -475,6 +528,9 @@ function removeChip(key) {
 function goApps() {
   filters.service = ''
   checkedIds.value = []
+  activity.value = null
+  overviewFindings.value = []
+  appMap.value = null
   view.value = 'apps'
   syncUrl(true)
 }
@@ -491,7 +547,14 @@ function openApp(target) {
     filters.service = serviceName
     Object.assign(filters, DEFAULT_FILTERS)
     checkedIds.value = []
+    ++findingSeq
     selected.value = null
+    drawerVariant.value = null
+    activity.value = null
+    overviewFindings.value = []
+    findings.value = []
+    attacks.value = []
+    attackRows.value = []
   }
   if (next === 'stream') resetStream()
   view.value = next
@@ -565,7 +628,7 @@ function toggleCheckAll() {
   }
 }
 
-function onPopState() {
+async function onPopState() {
   syncingFromUrl = true
   const state = readUrlState(DEFAULT_FILTERS)
   view.value = state.view
@@ -574,15 +637,18 @@ function onPopState() {
   if (state.findingId && selected.value?.id !== state.findingId) {
     openFinding(state.findingId)
   } else if (!state.findingId) {
+    ++findingSeq
     selected.value = null
+    drawerVariant.value = null
   }
+  await nextTick()
   syncingFromUrl = false
 }
 
 function onKey(event) {
   if (event.key !== 'Escape') return
   if (exportOpen.value) { exportOpen.value = false; return }
-  if (confirmDeleteService.value) { confirmDeleteService.value = null; return }
+  if (confirmDeleteService.value) { if (!busy.value) confirmDeleteService.value = null; return }
   if (selected.value) { closeDrawer(); return }
   if (checkedIds.value.length) checkedIds.value = []
 }
@@ -592,7 +658,7 @@ function closeMenusOnOutsideClick() {
 }
 
 watch(
-  () => [view.value, filters.service, filters.apps, filters.severity, filters.rule, filters.status, filters.sort, filters.order, windowKey.value],
+  () => [view.value, filters.service, filters.apps, filters.severity, filters.rule, filters.status, filters.path, filters.sink, filters.sort, filters.order, windowKey.value],
   () => {
     syncUrl(false)
     load()
@@ -810,6 +876,7 @@ onBeforeUnmount(() => {
           :loaded="loaded"
           @open-finding="(f) => openFinding(f.id, f)"
           @clear-apps="filters.apps = ''"
+          @visible-rows="(list) => (attackRows = list)"
         />
 
         <!-- Live: requests as they arrive (starts empty, "from now") -->
@@ -835,7 +902,7 @@ onBeforeUnmount(() => {
           :map="appMap"
           :loading="mapLoading"
           :now="now"
-          @filter-path="({ path, hasOpen }) => drillIntoFindings({ q: path, status: hasOpen ? 'open' : '' })"
+          @filter-path="({ path, hasOpen }) => drillIntoFindings({ path, status: hasOpen ? 'open' : '' })"
         />
 
         <!-- Map: the routes, the sinks they reach and the attacks on them -->
@@ -844,8 +911,8 @@ onBeforeUnmount(() => {
           :map="appMap"
           :loading="mapLoading"
           @open-finding="(id) => openFinding(id)"
-          @filter-path="({ path, hasOpen }) => drillIntoFindings({ q: path, status: hasOpen ? 'open' : '' })"
-          @filter-sink="({ sink, hasOpen }) => drillIntoFindings({ q: sink, status: hasOpen ? 'open' : '' })"
+          @filter-path="({ path, hasOpen }) => drillIntoFindings({ path, status: hasOpen ? 'open' : '' })"
+          @filter-sink="({ sink, hasOpen }) => drillIntoFindings({ sink, status: hasOpen ? 'open' : '' })"
         />
 
         <!-- At the bottom of every page: the theme, out of the way -->
@@ -894,6 +961,7 @@ onBeforeUnmount(() => {
         v-if="selected"
         :finding="selected"
         :variant="drawerMode"
+        :back-label="drawerBackLabel"
         :position="drawerPosition"
         :can-prev="selectedIndex > 0"
         :can-next="selectedIndex >= 0 && selectedIndex < drawerList.length - 1"

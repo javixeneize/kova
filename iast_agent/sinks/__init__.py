@@ -127,7 +127,11 @@ _XXE = {
                "Request XML was parsed with external entities turned on"),
 }
 
-_SENSITIVE_HEADERS = frozenset({"authorization", "proxy-authorization", "x-api-key", "x-auth-token"})
+_SENSITIVE_HEADERS = frozenset({
+    "authorization", "proxy-authorization", "x-api-key", "x-auth-token",
+    "x-access-token", "x-csrf-token", "api-key", "x-secret-key", "x-amz-security-token",
+})
+_SENSITIVE_PARAM_WORDS = ("password", "passwd", "secret", "token", "api_key", "apikey", "private_key")
 
 
 def guarded(analyze: Callable[[RequestContext], Optional[dict]]) -> None:
@@ -227,10 +231,13 @@ def analyze_mongo(ctx: RequestContext, documents: Sequence, sink: str) -> Option
     what counts is an object with operators from the request, an operator the request chose, and
     request input in the JavaScript of $where or $function."""
     injected = {}
+    injected_keys = {}
     for source in ctx.sources:
         document = nosql.parse_operators(source.value)
         if document is not None:
             injected.setdefault(nosql.canonical(document), source)
+            for op_key in nosql.operator_keys(document):
+                injected_keys.setdefault(op_key, source)
     chosen = {s.value: s for s in ctx.sources if s.value.startswith("$")}
     for document in documents:
         shown = nosql.canonical(document)
@@ -240,8 +247,11 @@ def analyze_mongo(ctx: RequestContext, documents: Sequence, sink: str) -> Option
                 if source is not None:
                     return emit(ctx, _NOSQL["operator"], sink, shown, source)
         for key in nosql.operator_keys(document):
-            if key in chosen and not is_code_constant(key):
-                return emit(ctx, _NOSQL["key"], sink, shown, chosen[key])
+            if not is_code_constant(key):
+                if key in chosen:
+                    return emit(ctx, _NOSQL["key"], sink, shown, chosen[key])
+                if key in injected_keys:
+                    return emit(ctx, _NOSQL["operator"], sink, shown, injected_keys[key])
         for code in nosql.javascript(document):
             finding = _analyze(ctx, code, sink, _NOSQL_JS, _classifier(code, sql.JAVASCRIPT), sql.rank,
                                lambda value: sql.has_meta(value, sql.JAVASCRIPT))
@@ -309,7 +319,7 @@ def analyze_xml(ctx: RequestContext, document: str, sink: str) -> Optional[dict]
         if len(mine) < 5 or not mine.startswith("<") or ">" not in mine:
             continue
         matched = (head == mine) or (
-            len(mine) >= 12 and (head.startswith(mine[:128]) or mine.startswith(head[:128]))
+            len(mine) >= 12 and (head.startswith(mine[:128]) or mine.startswith(head[:128]) or mine[:128] in document)
         )
         if matched:
             rule = _XXE["external"] if (doc_has_external and xmldoc.external_entities(source.value)) else _XXE["parser"]
@@ -366,6 +376,38 @@ def _worst(candidates: List[Source], classify: Callable, rank: Callable) -> Opti
     return worst
 
 
+def _is_sensitive_source(source: Source) -> bool:
+    name = (source.name or "").lower()
+    if source.origin == "cookie":
+        return True
+    if source.origin == "header" and name in _SENSITIVE_HEADERS:
+        return True
+    return any(word in name for word in _SENSITIVE_PARAM_WORDS)
+
+
+import re as _re
+
+_INLINE_AUTH_RE = _re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}")
+
+
+def _scrub_secrets(ctx: RequestContext, sink_value: str) -> str:
+    """Scrub sensitive request values (cookies, auth tokens, passwords) and inline auth schemes out of sink_value."""
+    if not sink_value:
+        return sink_value
+    for s in ctx.sources:
+        if not s.value or len(s.value) < 4 or not _is_sensitive_source(s):
+            continue
+        if s.value in sink_value:
+            sink_value = sink_value.replace(s.value, "<redacted>")
+        # Also scrub bare credential after 'Bearer <tok>' or 'Basic <tok>'
+        if s.origin == "header" and " " in s.value:
+            _, _, cred = s.value.partition(" ")
+            cred = cred.strip()
+            if len(cred) >= 4 and cred in sink_value:
+                sink_value = sink_value.replace(cred, "<redacted>")
+    return _INLINE_AUTH_RE.sub(r"\1 <redacted>", sink_value)
+
+
 def emit(ctx: RequestContext, rule: tuple, sink: str, sink_value: str, source: Source, location=None,
          blockable: bool = True, redact: bool = False, repeat: bool = True) -> Optional[dict]:
     """Record a finding. Returns it, with "blocked" set when the caller must stop the request.
@@ -377,10 +419,10 @@ def emit(ctx: RequestContext, rule: tuple, sink: str, sink_value: str, source: S
     if name in cfg.disabled:
         return None
     value = source.value
-    if value and (redact or source.origin == "cookie"
-                  or (source.origin == "header" and source.name.lower() in _SENSITIVE_HEADERS)):
+    if value and (redact or _is_sensitive_source(source)):
         sink_value = sink_value.replace(value, "<redacted>")
         value = "<redacted>"
+    sink_value = _scrub_secrets(ctx, sink_value)
     finding = {
         "rule": name,
         "cwe": f"CWE-{cwe}",

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import FindingsTable from './FindingsTable.vue'
 import Icon from './Icon.vue'
 import { SEVERITIES, attemptsOf, rule } from '../format'
@@ -15,7 +15,7 @@ const props = defineProps({
   showService: { type: Boolean, default: true },
   loaded: { type: Boolean, default: false },
 })
-const emit = defineEmits(['open-finding', 'clear-apps'])
+const emit = defineEmits(['open-finding', 'clear-apps', 'visible-rows'])
 
 const query = ref('')
 const outcome = ref('all') // all | blocked | exploited
@@ -77,6 +77,8 @@ const rows = computed(() => {
   const compare = (x, y) => (x < y ? -1 : x > y ? 1 : 0)
   return list.sort((a, b) => dir * compare(key(a), key(b)) || compare(KEYS.severity(a), KEYS.severity(b)))
 })
+
+watch(rows, (list) => emit('visible-rows', list), { immediate: true })
 </script>
 
 <template>

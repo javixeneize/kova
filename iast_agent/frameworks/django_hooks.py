@@ -15,12 +15,49 @@ from .. import frames, importhook, log, routes
 from ..context import SKIP_HEADERS, RequestContext, Source, begin, end
 from ..errors import IastBlocked
 from ..sinks import responses
-from . import body_source, is_xml, walk_json
+from . import decode_response_body, extract_body_sources, safe_hostname
 
 
 def install() -> None:
     importhook.when_imported("django.core.handlers.base", _patch_handler)
     importhook.when_imported("django.core.handlers.exception", _patch_exceptions)
+
+
+def _wrap_streaming(response, ctx: RequestContext) -> None:
+    """Keep RequestContext active while Django iterates StreamingHttpResponse (sync or async)."""
+    if getattr(response, "is_async", False):
+        inner = response.streaming_content
+
+        async def _aiter():
+            token = begin(ctx)
+            try:
+                async for chunk in inner:
+                    yield chunk
+            finally:
+                end(token)
+
+        response.streaming_content = _aiter()
+    else:
+        inner = response.streaming_content
+
+        def _iter():
+            token = begin(ctx)
+            try:
+                for chunk in inner:
+                    yield chunk
+            finally:
+                end(token)
+
+        response.streaming_content = _iter()
+
+
+def _close_response(response) -> None:
+    close = getattr(response, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:
+            pass
 
 
 def _patch_handler(module) -> None:
@@ -32,20 +69,30 @@ def _patch_handler(module) -> None:
 
     @functools.wraps(sync_original)
     def get_response(self, request):
-        token = _begin(request)
+        token, ctx = _begin(request)
         try:
             response = sync_original(self, request)
-            return _forbidden() if token is not None and _inspect(request, response) else response
+            if token is not None and _inspect(request, response):
+                _close_response(response)
+                return _forbidden()
+            if ctx is not None and getattr(response, "streaming", False):
+                _wrap_streaming(response, ctx)
+            return response
         finally:
             if token is not None:
                 end(token)
 
     @functools.wraps(async_original)
     async def get_response_async(self, request):
-        token = _begin(request)
+        token, ctx = _begin(request)
         try:
             response = await async_original(self, request)
-            return _forbidden() if token is not None and _inspect(request, response) else response
+            if token is not None and _inspect(request, response):
+                _close_response(response)
+                return _forbidden()
+            if ctx is not None and getattr(response, "streaming", False):
+                _wrap_streaming(response, ctx)
+            return response
         finally:
             if token is not None:
                 end(token)
@@ -82,7 +129,14 @@ def _inspect(request, response) -> bool:
         content_type = (response.get("Content-Type") or "").lower()
         body = None
         if content_type.startswith("text/html") and not getattr(response, "streaming", False):
-            body = response.content.decode(getattr(response, "charset", None) or "utf-8", "replace")
+            try:
+                body = decode_response_body(
+                    response.content,
+                    response.get("Content-Encoding", "") or "",
+                    getattr(response, "charset", None) or "utf-8",
+                )
+            except Exception:
+                body = None
         # Django keeps cookies apart from the headers until it sends the response, though views
         # may also set raw Set-Cookie headers directly. Preserve max-age=0 (falsy int).
         headers_list = list(response.items())
@@ -97,7 +151,7 @@ def _inspect(request, response) -> bool:
         match = getattr(request, "resolver_match", None)
         return responses.inspect(
             response.status_code, headers_list, body,
-            own_host=urlsplit("//" + request.META.get("HTTP_HOST", "")).hostname or "",
+            own_host=safe_hostname(request.META.get("HTTP_HOST", "")),
             secure=request.is_secure(),
             location=frames.code_location(match.func) if match is not None else None,
             cookies=cookies,
@@ -118,13 +172,13 @@ def _begin(request):
         ctx = RequestContext(
             "django", request.method or "GET", request.path, lambda: _sources(request),
             stamp=lambda: (getattr(request, "resolver_match", None) is not None,
-                           hasattr(request, "_post"), hasattr(request, "_body")),
+                           hasattr(request, "_post"), hasattr(request, "_files"), hasattr(request, "_body")),
             route=lambda: _route_template(request),
         )
-        return begin(ctx)
+        return begin(ctx), ctx
     except Exception:
         log.exception("could not open the IAST request context")
-        return None
+        return None, None
 
 
 def _route_template(request):
@@ -137,28 +191,50 @@ def _route_template(request):
 
 def _sources(request) -> List[Source]:
     out: List[Source] = []
-    for name, values in request.GET.lists():
-        out.extend(Source("query", name, v) for v in values)
-    match = getattr(request, "resolver_match", None)
-    if match is not None:
-        for name, value in (match.kwargs or {}).items():
-            out.append(Source("path", name, value if isinstance(value, str) else str(value)))
+    try:
+        for name, values in request.GET.lists():
+            out.extend(Source("query", name, v) for v in values)
+    except Exception:
+        pass
+    try:
+        match = getattr(request, "resolver_match", None)
+        if match is not None:
+            for name, value in (match.kwargs or {}).items():
+                out.append(Source("path", name, value if isinstance(value, str) else str(value)))
+    except Exception:
+        pass
     if hasattr(request, "_post"):  # only when the app already parsed the body
-        for name, values in request._post.lists():
-            out.extend(Source("form", name, v) for v in values)
-    body = getattr(request, "_body", None)  # only when the app already read the body
-    content_type = (getattr(request, "content_type", "") or "").lower()
-    if body and (content_type == "application/json" or content_type.endswith("+json")):
         try:
-            out.extend(Source("json", name, v) for name, v in walk_json(json.loads(body)))
-        except ValueError:
+            for name, values in request._post.lists():
+                out.extend(Source("form", name, v) for v in values)
+        except Exception:
             pass
-    elif body and is_xml(content_type):
-        out.append(body_source(body))
-    for name, value in request.COOKIES.items():
-        out.append(Source("cookie", name, value))
-    for name, value in request.headers.items():
-        lowered = name.lower()
-        if lowered not in SKIP_HEADERS and not lowered.startswith("sec-"):
-            out.append(Source("header", name, value))
+    if hasattr(request, "_files"):
+        try:
+            for name, uploads in request._files.lists():
+                for upload in uploads:
+                    filename = getattr(upload, "name", None)
+                    if isinstance(filename, str) and filename:
+                        out.append(Source("form", name, filename))
+        except Exception:
+            pass
+    body = getattr(request, "_body", None)  # only when the app already read the body
+    if body:
+        try:
+            content_type = (getattr(request, "content_type", "") or "").lower()
+            out.extend(extract_body_sources(body, content_type))
+        except Exception:
+            pass
+    try:
+        for name, value in request.COOKIES.items():
+            out.append(Source("cookie", name, value))
+    except Exception:
+        pass
+    try:
+        for name, value in request.headers.items():
+            lowered = name.lower()
+            if lowered not in SKIP_HEADERS and not lowered.startswith("sec-"):
+                out.append(Source("header", name, value))
+    except Exception:
+        pass
     return out

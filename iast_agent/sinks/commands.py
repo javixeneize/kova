@@ -14,9 +14,47 @@ from ..errors import IastBlocked
 from . import analyze_argv, analyze_shell
 
 
+_SHELL_NAMES = frozenset({"sh", "bash", "dash", "zsh", "ash", "ksh", "csh", "tcsh", "cmd", "cmd.exe", "powershell", "pwsh"})
+_SHELL_FLAGS = frozenset({"-c", "/c", "-command"})
+
+
 def install() -> None:
     _patch_os(os)
     importhook.when_imported("subprocess", _patch_subprocess)
+    importhook.when_imported("asyncio.subprocess", _patch_asyncio_subprocess)
+
+
+def _patch_asyncio_subprocess(module) -> None:
+    orig_shell = getattr(module, "create_subprocess_shell", None)
+    if orig_shell is not None and not getattr(orig_shell, "_iast_wrapped", False):
+        @functools.wraps(orig_shell)
+        async def create_subprocess_shell(cmd, *args, **kwargs):
+            _check(lambda ctx: _shell(ctx, cmd, "asyncio.create_subprocess_shell"))
+            return await orig_shell(cmd, *args, **kwargs)
+
+        create_subprocess_shell._iast_wrapped = True
+        module.create_subprocess_shell = create_subprocess_shell
+
+    orig_exec = getattr(module, "create_subprocess_exec", None)
+    if orig_exec is not None and not getattr(orig_exec, "_iast_wrapped", False):
+        @functools.wraps(orig_exec)
+        async def create_subprocess_exec(program, *args, **kwargs):
+            argv = [_text(program), *(_text(a) for a in args)]
+            _check(lambda ctx: _check_argv_or_subshell(ctx, argv, "asyncio.create_subprocess_exec"))
+            return await orig_exec(program, *args, **kwargs)
+
+        create_subprocess_exec._iast_wrapped = True
+        module.create_subprocess_exec = create_subprocess_exec
+
+    # Also update re-exports on top-level asyncio if already imported.
+    import sys
+
+    asyncio_mod = sys.modules.get("asyncio")
+    if asyncio_mod is not None:
+        if hasattr(module, "create_subprocess_shell"):
+            asyncio_mod.create_subprocess_shell = module.create_subprocess_shell
+        if hasattr(module, "create_subprocess_exec"):
+            asyncio_mod.create_subprocess_exec = module.create_subprocess_exec
 
 
 def _patch_os(module) -> None:
@@ -79,6 +117,21 @@ def _shell(ctx, command, sink: str):
     return analyze_shell(ctx, text, sink) if text else None
 
 
+def _check_argv_or_subshell(ctx, argv, sink: str):
+    if not argv or not argv[0]:
+        return None
+    # Detect shell-wrapper invocations like ["sh", "-c", f"echo {user_input}"] when shell=False.
+    base = os.path.basename(argv[0]).lower()
+    if base in _SHELL_NAMES and len(argv) >= 3:
+        for i, flag in enumerate(argv[1:-1], start=1):
+            if flag.lower() in _SHELL_FLAGS and argv[i + 1]:
+                finding = analyze_shell(ctx, argv[i + 1], f"{sink}({base} {flag})")
+                if finding is not None:
+                    return finding
+                break
+    return analyze_argv(ctx, argv, sink)
+
+
 def _popen(ctx, args, use_shell, executable=None):
     if isinstance(args, (str, bytes, os.PathLike)):
         argv = [_text(args)]
@@ -96,4 +149,4 @@ def _popen(ctx, args, use_shell, executable=None):
                 return finding
     if use_shell:
         return analyze_shell(ctx, argv[0], "subprocess.Popen(shell=True)")
-    return analyze_argv(ctx, argv, "subprocess.Popen")
+    return _check_argv_or_subshell(ctx, argv, "subprocess.Popen")

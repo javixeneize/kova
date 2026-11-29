@@ -39,7 +39,7 @@ def run_main(argv: Optional[List[str]] = None) -> int:
     if not command:
         parser.error("missing the command to run, e.g. kova python app.py")
 
-    output = os.path.abspath(args.output)
+    output = os.path.abspath((args.output or "").strip() or "iast-findings.jsonl")
     sarif_path = os.path.abspath(args.sarif) if args.sarif else os.path.splitext(output)[0] + ".sarif"
     kept = os.path.isfile(output) or not os.path.exists(output)  # not /dev/null or another device
     if not args.append and os.path.isfile(output):
@@ -61,6 +61,8 @@ def run_main(argv: Optional[List[str]] = None) -> int:
         sys.stderr.write(f"kova: cannot start {command[0]!r}: {exc}\n")
         return 127
     code = _wait(child)
+    if code < 0:
+        code = 128 - code
 
     if not kept:
         sys.stderr.write(f"[kova] {output} is not a regular file: no summary or SARIF.\n")

@@ -3,6 +3,7 @@ where a call came from."""
 
 from __future__ import annotations
 
+import functools
 import inspect
 import os
 import site
@@ -16,6 +17,19 @@ AGENT, STDLIB, LIBRARY, APP = "agent", "stdlib", "library", "app"
 _VENDOR_DIRS = (f"{os.sep}site-packages{os.sep}", f"{os.sep}dist-packages{os.sep}")
 _kinds: Dict[str, str] = {}
 _dirs: Optional[Tuple[Tuple[str, ...], Tuple[str, ...]]] = None
+
+
+def _app_package_markers() -> Tuple[str, ...]:
+    raw = os.environ.get("IAST_APP_PACKAGES", "")
+    if not raw.strip():
+        return ()
+    markers = []
+    for pkg in raw.split(","):
+        clean = pkg.strip().replace(".", os.sep).strip(os.sep)
+        if clean:
+            markers.append(f"{os.sep}{clean}{os.sep}")
+            markers.append(f"{os.sep}{clean}.py")
+    return tuple(markers)
 
 
 def _prefixes(paths) -> Tuple[str, ...]:
@@ -47,8 +61,11 @@ def kind(filename: str) -> str:
         else:
             path = os.path.realpath(filename)
             stdlib, libraries = _known_dirs()
+            app_markers = _app_package_markers()
             if path.startswith(AGENT_DIR + os.sep):
                 cached = AGENT
+            elif app_markers and any(m in path or path.endswith(m) for m in app_markers):
+                cached = APP
             elif path.startswith(libraries) or any(part in path for part in _VENDOR_DIRS):
                 cached = LIBRARY
             elif path.startswith(stdlib):
@@ -67,18 +84,16 @@ def _frames() -> Iterator:
 
 
 def is_code_constant(text: str, max_frames: int = 8) -> bool:
-    """True if `text` is the exact literal object of the calling code, so no request data can be in it."""
+    """True if `text` is the exact literal object in co_consts of the calling code, so no request
+    data can be in it. Short 1-char strings are skipped because CPython interns all Latin-1 chars."""
+    if not isinstance(text, str) or len(text) <= 1:
+        return False
     checked = 0
     for frame in _frames():
         if kind(frame.f_code.co_filename) == AGENT:
             continue
         if any(value is text for value in frame.f_code.co_consts):
             return True
-        try:
-            if any(value is text for value in frame.f_globals.values()):
-                return True
-        except RuntimeError:  # the globals changed size in another thread
-            pass
         checked += 1
         if checked >= max_frames:
             break
@@ -109,9 +124,22 @@ def direct_caller_is_app() -> bool:
 
 
 def code_location(func) -> Optional[Tuple[str, int, str]]:
-    """Where a view function is defined, for findings about a whole response."""
+    """Where a view function or class-based view is defined, for findings about a whole response."""
     try:
-        code = inspect.unwrap(func).__code__
+        while isinstance(func, functools.partial):
+            func = func.func
+        target = inspect.unwrap(func)
+        cls = getattr(target, "view_class", None) or getattr(target, "cls", None)
+        if isinstance(cls, type):
+            target = cls
+        if isinstance(target, type):
+            file_path = inspect.getsourcefile(target) or inspect.getfile(target)
+            try:
+                _, lineno = inspect.getsourcelines(target)
+            except Exception:
+                lineno = 1
+            return file_path, lineno, getattr(target, "__qualname__", target.__name__)
+        code = target.__code__
     except Exception:
         return None
     return code.co_filename, code.co_firstlineno, function_name(code)
@@ -127,7 +155,7 @@ def display_path(path: str) -> str:
     """The path relative to the current folder when it is inside it, else unchanged."""
     try:
         relative = os.path.relpath(os.path.realpath(path), os.path.realpath(os.getcwd()))
-    except ValueError:
+    except (ValueError, OSError):
         return path
     return path if relative == ".." or relative.startswith(".." + os.sep) else relative
 

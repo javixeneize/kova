@@ -23,7 +23,7 @@ export function getActivity(service, windowKey = 'auto') {
   return request(`/api/activity?${params}`)
 }
 
-// Open vulnerabilities by severity at the end of each day (or hour) of the window.
+// Findings matching the given filters (supports view=vulnerabilities for folded rows).
 export function getFindings(filters) {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value)

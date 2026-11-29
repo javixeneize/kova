@@ -54,8 +54,15 @@ class Config:
             if key not in known:
                 raise TypeError(f"unknown setting: {key}")
             setattr(cfg, key, value)
+        cfg.mode = (cfg.mode or "report").strip().lower()
         if cfg.mode not in MODES:
             cfg.mode = "report"
+        cfg.collector = (cfg.collector or "").strip()
+        cfg.token = (cfg.token or "").strip()
+        if isinstance(cfg.disabled, str):
+            cfg.disabled = frozenset(r.strip() for r in cfg.disabled.split(",") if r.strip())
+        elif not isinstance(cfg.disabled, frozenset):
+            cfg.disabled = frozenset(str(r).strip() for r in (cfg.disabled or ()) if str(r).strip())
         cfg.min_length = max(1, int(cfg.min_length))
         cfg.output = os.path.abspath((cfg.output or "").strip() or "iast-findings.jsonl")
         return cfg

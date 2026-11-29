@@ -4,15 +4,27 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
-from typing import Set, Tuple
+from typing import Dict, Tuple
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 
 from . import frames, log, sender
 
+_MAX_SEEN = 10_000
+_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 _lock = threading.Lock()
-_seen: Set[Tuple] = set()
+_seen: Dict[Tuple, None] = {}
 _total = 0
+
+
+def _clean_log(value) -> str:
+    return _CTRL.sub(" ", str(value))
 
 
 def key(finding: dict) -> Tuple:
@@ -43,7 +55,9 @@ def record(finding: dict, output: str, quiet: bool = False, location=None, repea
         k = key(finding)
         new = k not in _seen
         if new:
-            _seen.add(k)
+            if len(_seen) >= _MAX_SEEN:
+                _seen.pop(next(iter(_seen)), None)
+            _seen[k] = None
             _total += 1
     if new or repeat:  # every occurrence, so the collector counts them and draws the activity
         sender.send(finding)
@@ -59,9 +73,9 @@ def describe(finding: dict) -> str:
     source = finding.get("source") or {}
     # Said as the dashboard says it: an exploit report is an attack, blocked or not.
     kind = "attack" if finding.get("kind") == "exploit" else finding.get("kind")
-    text = (f"{str(finding.get('severity', '?')).upper():<8} {finding.get('rule')} ({kind}) "
-            f"at {short_path(location.get('file') or '?')}:{location.get('line', '?')}: "
-            f"{source.get('origin')} '{source.get('name')}' reached {finding.get('sink')}")
+    text = (f"{_clean_log(finding.get('severity', '?')).upper():<8} {_clean_log(finding.get('rule'))} ({_clean_log(kind)}) "
+            f"at {_clean_log(short_path(location.get('file') or '?'))}:{_clean_log(location.get('line', '?'))}: "
+            f"{_clean_log(source.get('origin'))} '{_clean_log(source.get('name'))}' reached {_clean_log(finding.get('sink'))}")
     if finding.get("blocked"):
         text += " [blocked]"
     return text
@@ -84,6 +98,28 @@ def _append(path: str, finding: dict) -> None:
             os.makedirs(folder, exist_ok=True)
         with _lock:
             with open(path, "a", encoding="utf-8") as handle:
-                handle.write(line)
+                if fcntl is not None:
+                    try:
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                    except OSError:
+                        pass
+                try:
+                    handle.write(line)
+                    handle.flush()
+                finally:
+                    if fcntl is not None:
+                        try:
+                            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                        except OSError:
+                            pass
     except OSError:
         log.exception("could not write a finding to %s", path)
+
+
+def _after_fork_in_child() -> None:
+    global _lock
+    _lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_in_child)

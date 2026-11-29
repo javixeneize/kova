@@ -106,7 +106,7 @@ const pad = computed(() => (props.dense ? 'py-2' : 'py-3'))
           class="cursor-pointer border-b border-line outline-none transition last:border-0 focus-visible:bg-surface-2"
           :class="f.id === selectedId ? 'bg-accent-soft' : checkedSet.has(f.id) ? 'bg-surface-2' : 'hover:bg-surface-2'"
           @click="emit('select', f)"
-          @keydown.enter.prevent="emit('select', f)"
+          @keydown.enter.self.prevent="emit('select', f)"
         >
           <td v-if="selectable" class="relative w-10 pl-4 pr-2 align-middle" :class="pad" @click.stop>
             <span class="sev-fill absolute inset-y-1.5 left-0 w-[3px] rounded-r" :class="'sev-' + f.severity" aria-hidden="true"></span>

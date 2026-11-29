@@ -24,6 +24,7 @@ from .store import InvalidFinding, Store
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _MAX_BATCH = 1000
+_MAX_STREAMS = 64
 _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
         "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 
@@ -34,6 +35,7 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
     app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
     store = Store(db_path)
     pulse = Pulse()
+    stream_slots = threading.BoundedSemaphore(_MAX_STREAMS)
     atexit.register(pulse.stop)
     app.extensions["iast_store"] = store
     app.extensions["iast_pulse"] = pulse
@@ -75,6 +77,8 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict) or not isinstance(payload.get("routes"), list):
             return jsonify(error="send {service, framework, routes: [...]} as JSON"), 400
+        if len(payload["routes"]) > _MAX_BATCH:
+            return jsonify(error=f"at most {_MAX_BATCH} routes per request"), 400
         try:
             stored = store.ingest_routes(payload.get("service", ""), payload.get("framework", ""), payload["routes"])
         except InvalidFinding as exc:
@@ -115,13 +119,20 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
     def stream():
         """Server-sent events: a `reports` event with each batch of new reports. The browser
         reconnects by itself and sends Last-Event-ID, so the page misses nothing in between."""
+        if not stream_slots.acquire(blocking=False):
+            return jsonify(error="too many concurrent event streams"), 503
         catch_up = False
+        latest = store.last_event()
         try:
             last = int(request.headers.get("Last-Event-ID", ""))
             catch_up = True
+            if last > latest:
+                # Database was reset or all services purged: restart cursor cleanly.
+                last = 0
         except ValueError:
-            last = store.last_event()
-        return Response(_events(store, pulse, last, catch_up=catch_up), mimetype="text/event-stream",
+            last = latest
+        return Response(_events(store, pulse, last, catch_up=catch_up, slots=stream_slots),
+                        mimetype="text/event-stream",
                         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @app.get("/api/findings")
@@ -133,11 +144,15 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
         # view=vulnerabilities: one row per vulnerability, its attacks folded in. services=a,b: those apps.
         services = [s for s in request.args.get("services", "").split(",") if s][:100]
         return jsonify(store.list(filters, q=request.args.get("q", "")[:200], limit=limit, sort=sort, order=order,
-                                  vulnerabilities=request.args.get("view") == "vulnerabilities", services=services))
+                                  vulnerabilities=request.args.get("view") == "vulnerabilities", services=services,
+                                  path=request.args.get("path", "")[:500], sink=request.args.get("sink", "")[:120],
+                                  exclude_false_positive=request.args.get("exclude_fp") == "1"))
 
     @app.post("/api/findings/bulk")
     def bulk_update_findings():
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="send a JSON object"), 400
         ids = body.get("ids")
         if not isinstance(ids, list) or not ids:
             return jsonify(error="ids must be a non-empty list"), 400
@@ -154,7 +169,9 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
 
     @app.patch("/api/findings/<int:finding_id>")
     def update_finding(finding_id: int):
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="send a JSON object"), 400
         try:
             finding = store.set_status(finding_id, body.get("status"), note=body.get("note") or "")
         except InvalidFinding as exc:
@@ -163,7 +180,9 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
 
     @app.post("/api/findings/<int:finding_id>/notes")
     def add_finding_note(finding_id: int):
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="send a JSON object"), 400
         try:
             note = store.add_note(finding_id, body.get("text"))
         except InvalidFinding as exc:
@@ -190,7 +209,9 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
         services = [s for s in request.args.get("services", "").split(",") if s][:100]
         items = store.list(filters, q=request.args.get("q", "")[:200], limit=2000,
                            sort=request.args.get("sort", "severity"), order=request.args.get("order", ""),
-                           services=services)
+                           vulnerabilities=request.args.get("view") == "vulnerabilities", services=services,
+                           path=request.args.get("path", "")[:500], sink=request.args.get("sink", "")[:120],
+                           exclude_false_positive=request.args.get("exclude_fp") == "1")
         raw_scope = filters["service"] or "all"
         scope = "".join(c if c.isalnum() or c in "._-" else "_" for c in raw_scope)[:64] or "all"
         if fmt == "sarif":
@@ -271,28 +292,32 @@ class Pulse:
 
 
 def _events(store: Store, pulse: Pulse, last: int, poll: float = 5.0, keepalive: float = 15.0,
-            catch_up: bool = False) -> Iterator[str]:
-    batch_size = 100
-    seen = pulse.count()
-    last_activity = time.monotonic()
-    immediate = catch_up
-    yield "retry: 3000\n\n"
-    while not pulse.stopped:
-        if not immediate:
-            seen = pulse.wait(seen, poll)
-            if pulse.stopped:
-                break
-        immediate = False
-        reports = store.events(after=last, limit=batch_size, ascending=True)
-        if reports:
-            last = reports[-1]["id"]
-            last_activity = time.monotonic()
-            yield f"id: {last}\nevent: reports\ndata: {json.dumps(reports)}\n\n"
-            if len(reports) == batch_size:
-                immediate = True  # drain bursts immediately without dropping or waiting
-        elif time.monotonic() - last_activity >= keepalive:
-            last_activity = time.monotonic()
-            yield ": still here\n\n"
+            catch_up: bool = False, slots: Optional[threading.BoundedSemaphore] = None) -> Iterator[str]:
+    try:
+        batch_size = 100
+        seen = pulse.count()
+        last_activity = time.monotonic()
+        immediate = catch_up
+        yield "retry: 3000\n\n"
+        while not pulse.stopped:
+            if not immediate:
+                seen = pulse.wait(seen, poll)
+                if pulse.stopped:
+                    break
+            immediate = False
+            reports = store.events(after=last, limit=batch_size, ascending=True)
+            if reports:
+                last = reports[-1]["id"]
+                last_activity = time.monotonic()
+                yield f"id: {last}\nevent: reports\ndata: {json.dumps(reports)}\n\n"
+                if len(reports) == batch_size:
+                    immediate = True  # drain bursts immediately without dropping or waiting
+            elif time.monotonic() - last_activity >= keepalive:
+                last_activity = time.monotonic()
+                yield ": still here\n\n"
+    finally:
+        if slots is not None:
+            slots.release()
 
 
 def _hostname(host: str) -> str:
@@ -317,7 +342,7 @@ def _to_sarif(findings: List[dict]) -> dict:
     for f in findings:
         rule_id = f.get("rule") or "finding"
         cwe = f.get("cwe") or ""
-        cwe_num = cwe.split("-", 1)[1] if cwe.startswith("CWE-") else ""
+        cwe_num = cwe[4:] if cwe.startswith("CWE-") and cwe[4:].isdigit() else ""
         sev = f.get("severity") or "medium"
         if rule_id not in rules_map:
             title = rule_id.replace("-", " ").title()
@@ -355,16 +380,17 @@ def _to_sarif(findings: List[dict]) -> dict:
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
         "runs": [{
-            "tool": {"driver": {"name": "iast-agent", "version": __version__, "rules": list(rules_map.values())}},
+            "tool": {"driver": {"name": "kova", "version": __version__, "rules": list(rules_map.values())}},
             "results": results,
         }],
     }
 
 
 def _csv_cell(value) -> str:
-    """Escape leading formula characters (=, +, -, @, tab, CR) so spreadsheets cannot execute attack payloads."""
+    """Escape leading formula characters (=, +, -, @, tab, CR, LF, or whitespace before them)
+    so spreadsheets cannot execute attack payloads."""
     text = "" if value is None else str(value)
-    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") or text.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@"):
         return "'" + text
     return text
 

@@ -2,7 +2,7 @@
 
 Run it from the iast-demo folder, with the agent injected from outside:
 
-    iast-run python /path/to/examples/drive_demo.py
+    kova -- python /path/to/examples/drive_demo.py
 
 The demo's code does not change: the agent comes in through PYTHONPATH.
 """

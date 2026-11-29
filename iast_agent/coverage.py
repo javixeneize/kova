@@ -19,32 +19,65 @@ from .agent import config
 
 _INTERVAL = 10.0  # seconds between two reports
 _MAX_KEYS = 1000  # distinct method + path pairs kept between two reports; scanners must not grow it
+_MAX_UNMATCHED = 200  # cap unmatched raw paths (e.g. 404 floods) so matched routes are never starved
 
 _lock = threading.Lock()
 _counts: Dict[Tuple[str, str], int] = {}
+_unmatched_keys: set = set()
 _thread: Optional[threading.Thread] = None
 _atexit_registered = False
+
+
+def _is_matched_route(ctx) -> bool:
+    resolver = getattr(ctx, "_route", None)
+    if resolver is None:
+        return True
+    try:
+        resolved = resolver()
+        return isinstance(resolved, str) and bool(resolved)
+    except Exception:
+        return False
 
 
 def record(ctx) -> None:
     """Count one finished request. Called for the outermost request context only."""
     if not config().collector:
         return
+    matched = _is_matched_route(ctx)
     key = ((ctx.method or "GET").upper(), ctx.path or "/")
     with _lock:
         _start_locked()
         if key in _counts:
             _counts[key] += 1
-        elif len(_counts) < _MAX_KEYS:
+        elif matched:
+            if len(_counts) >= _MAX_KEYS and _unmatched_keys:
+                victim = next(iter(_unmatched_keys))
+                _unmatched_keys.discard(victim)
+                _counts.pop(victim, None)
+            if len(_counts) < _MAX_KEYS:
+                _counts[key] = 1
+        elif len(_unmatched_keys) < _MAX_UNMATCHED and len(_counts) < _MAX_KEYS:
             _counts[key] = 1
+            _unmatched_keys.add(key)
 
 
 def take() -> List[dict]:
     """The counts since the last call, as the collector's /api/hits expects them."""
-    global _counts
+    global _counts, _unmatched_keys
     with _lock:
         counts, _counts = _counts, {}
+        _unmatched_keys = set()
     return [{"method": method, "path": path, "count": n} for (method, path), n in counts.items()]
+
+
+def _put_back(hits: List[dict]) -> None:
+    with _lock:
+        for h in hits:
+            key = (h["method"], h["path"])
+            if key in _counts:
+                _counts[key] += h["count"]
+            elif len(_counts) < _MAX_KEYS:
+                _counts[key] = h["count"]
 
 
 def report() -> None:
@@ -58,6 +91,7 @@ def report() -> None:
         sender.wait_for_routes()
         sender.post_hits(cfg.service or _script_name(), hits)
     except Exception:
+        _put_back(hits)
         log.exception("could not send the request counts of %d route(s)", len(hits))
 
 
@@ -79,9 +113,10 @@ def _loop() -> None:
 
 def _after_fork_in_child() -> None:
     # A fork copies the lock as it was (perhaps held by another thread) and no thread: start clean.
-    global _lock, _counts, _thread
+    global _lock, _counts, _unmatched_keys, _thread
     _lock = threading.Lock()
     _counts = {}
+    _unmatched_keys = set()
     _thread = None
 
 

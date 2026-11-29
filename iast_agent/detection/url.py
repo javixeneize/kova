@@ -16,6 +16,7 @@ _INTERNAL_NAMES = {"localhost", "metadata", "metadata.google.internal", "instanc
 _WEB_SCHEMES = {"http", "https"}
 _SCRIPT_SCHEMES = {"javascript", "data", "vbscript"}
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")  # RFC 6598 shared space (includes cloud metadata 100.100.100.200)
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")   # RFC 6052 IPv4-embedded IPv6 prefix
 
 
 def rank(verdict: Optional[str]) -> int:
@@ -70,8 +71,15 @@ def _parse_legacy_ipv4(host: str) -> Optional[ipaddress.IPv4Address]:
 
 
 def _is_internal_ip(ip) -> bool:
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _is_internal_ip(ip.ipv4_mapped)
+        if ip.sixtofour is not None and _is_internal_ip(ip.sixtofour):
+            return True
+        if ip.teredo is not None and any(_is_internal_ip(addr) for addr in ip.teredo):
+            return True
+        if ip in _NAT64:
+            return _is_internal_ip(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
     if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT:
         return True
     return (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
@@ -151,17 +159,25 @@ def classify_redirect(location: str, value: str, own_host: str) -> Optional[str]
     such as '/' (e.g. redirect('/' + next) with '/evil.com' -> '//evil.com') or 'https://'."""
     if not value:
         return None
-    at_start = location.startswith(value)
-    after_slash = not at_start and location.startswith("/" + value) and location.startswith(("//", "/\\"))
+    loc = location.lstrip(" \t\r\n")
+    val = value.lstrip(" \t\r\n") or value
+    at_start = loc.startswith(val) or location.startswith(value)
+    after_slash = not at_start and loc.startswith("/" + val) and loc.startswith(("//", "/\\"))
     after_scheme = False
     if not at_start and not after_slash:
         for prefix in ("http://", "https://", "//"):
-            if location.lower().startswith(prefix) and location[len(prefix):].startswith(value):
+            if loc.lower().startswith(prefix) and loc[len(prefix):].startswith(val):
                 after_scheme = True
                 break
     if not (at_start or after_slash or after_scheme):
         return None
-    normalized = location.replace("\\", "/") if location.startswith(("/\\", "\\\\")) else location
+    # WHATWG URL browsers treat backslashes as forward slashes in special schemes and scheme-relative URLs
+    # (so https://evil.com\@ownhost.com navigates to evil.com, not ownhost.com).
+    lowered = loc.lower()
+    if lowered.startswith(("http://", "https://", "//", "/\\", "\\\\")):
+        normalized = loc.replace("\\", "/")
+    else:
+        normalized = loc
     parts = _safe_urlsplit(normalized)
     if parts is None:
         return None
