@@ -14,6 +14,8 @@ import {
   compact,
   cweUrl,
   exactDate,
+  languageKeyOf,
+  languageName,
   methodClass,
   origin,
   rule,
@@ -58,7 +60,8 @@ const f = computed(() => props.finding)
 const isExploit = computed(() => f.value.kind === 'exploit')
 const asAttack = computed(() => props.variant === 'attack' && isExploit.value)
 const info = computed(() => rule(f.value.rule))
-const guide = computed(() => remediation(f.value.rule))
+// How to fix it, in the language of the app it was found in.
+const guide = computed(() => remediation(f.value.rule, languageKeyOf(f.value)))
 const cwe = computed(() => cweUrl(f.value.cwe))
 const shortFile = computed(() => (f.value.file || '').split(/[\\/]/).pop())
 const notes = computed(() => f.value.notes || [])
@@ -392,7 +395,10 @@ function pickStatus(status) {
               <section class="card space-y-3 p-5">
                 <div class="flex items-center justify-between gap-2">
                   <h2 class="label">How to fix</h2>
-                  <span class="tag">{{ guide.owasp }}</span>
+                  <div class="flex flex-wrap justify-end gap-1.5">
+                    <span class="tag">{{ languageName(guide.language) }}</span>
+                    <span class="tag">{{ guide.owasp }}</span>
+                  </div>
                 </div>
                 <p class="text-sm leading-relaxed text-ink">{{ guide.summary }}</p>
                 <div class="grid gap-3 xl:grid-cols-2">
@@ -400,13 +406,13 @@ function pickStatus(status) {
                     <p class="flex items-center gap-1.5 border-b border-line bg-surface-2 px-3 py-1.5 text-[11px] font-semibold text-critical">
                       <Icon name="x" class="h-3.5 w-3.5" />Vulnerable
                     </p>
-                    <pre class="overflow-x-auto bg-[var(--code-bg)] p-3 font-mono text-xs leading-relaxed text-[var(--code-ink)]">{{ guide.vulnerable }}</pre>
+                    <pre class="overflow-x-auto bg-[var(--code-bg)] p-3 font-mono text-xs leading-relaxed text-[var(--code-ink)] [tab-size:4]">{{ guide.vulnerable }}</pre>
                   </div>
                   <div class="min-w-0 overflow-hidden rounded-xl border border-line">
                     <p class="flex items-center gap-1.5 border-b border-line bg-surface-2 px-3 py-1.5 text-[11px] font-semibold text-good">
                       <Icon name="check" class="h-3.5 w-3.5" />Safe
                     </p>
-                    <pre class="overflow-x-auto bg-[var(--code-bg)] p-3 font-mono text-xs leading-relaxed text-[var(--code-ink)]">{{ guide.safe }}</pre>
+                    <pre class="overflow-x-auto bg-[var(--code-bg)] p-3 font-mono text-xs leading-relaxed text-[var(--code-ink)] [tab-size:4]">{{ guide.safe }}</pre>
                   </div>
                 </div>
                 <ul class="space-y-1.5 text-xs text-ink-2">

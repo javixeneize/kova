@@ -15,6 +15,7 @@ import {
   appInitials,
   compact,
   frameworkLabel,
+  languageKeyOf,
   languageOf,
   rule,
 } from '../format'
@@ -58,6 +59,7 @@ const enriched = computed(() =>
     avatar: appAvatarClass(s.service),
     initials: appInitials(s.service),
     fw: frameworkLabel(s.framework),
+    fwKey: String(s.framework || '').trim().toLowerCase(),
     segments: SEVERITIES.map((sev) => ({ sev, n: s[sev] || 0 })).filter((p) => p.n > 0),
     exploited: exploitedAttacks(s),
     // The worst way an attack on it ended: some got through, all were stopped, or none came.
@@ -70,7 +72,9 @@ const enriched = computed(() =>
 // attacks, the worst way an attack on it ended.
 const filters = reactive({ language: '', framework: '', severity: '', attacks: '' })
 const activeFilters = computed(() => Object.values(filters).filter(Boolean).length)
-const languageKey = (app) => (languageOf(app) || 'Other').toLowerCase()
+const languageKey = (app) => languageKeyOf(app) || 'other'
+// By name, with the apps of no known language last.
+const byLabel = ([keyA, a], [keyB, b]) => (keyA === 'other') - (keyB === 'other') || a.localeCompare(b)
 
 function clearFilters() {
   for (const key of Object.keys(filters)) filters[key] = ''
@@ -79,7 +83,7 @@ function clearFilters() {
 // Whether an app passes the filters; `skip` leaves one out, to count what each of its values leaves.
 function matches(app, skip = '') {
   if (skip !== 'language' && filters.language && languageKey(app) !== filters.language) return false
-  if (skip !== 'framework' && filters.framework && app.framework !== filters.framework) return false
+  if (skip !== 'framework' && filters.framework && app.fwKey !== filters.framework) return false
   if (skip !== 'severity' && filters.severity && (app.worst || 'none') !== filters.severity) return false
   if (skip !== 'attacks' && filters.attacks && app.outcome !== filters.attacks) return false
   return true
@@ -89,7 +93,7 @@ const languageOptions = computed(() => {
   const pool = enriched.value.filter((a) => matches(a, 'language'))
   const labels = new Map(enriched.value.map((a) => [languageKey(a), languageOf(a) || 'Other']))
   return [...labels]
-    .sort(([, a], [, b]) => a.localeCompare(b))
+    .sort(byLabel)
     .map(([key, label]) => ({ value: key, label, count: pool.filter((a) => languageKey(a) === key).length }))
 })
 const languageLabel = computed(() => languageOptions.value.find((o) => o.value === filters.language)?.label || '')
@@ -99,12 +103,12 @@ const frameworkOptions = computed(() => {
   const pool = enriched.value.filter((a) => matches(a, 'framework'))
   const labels = new Map(
     enriched.value
-      .filter((a) => a.framework && (!filters.language || languageKey(a) === filters.language))
-      .map((a) => [a.framework, a.fw]),
+      .filter((a) => a.fwKey && (!filters.language || languageKey(a) === filters.language))
+      .map((a) => [a.fwKey, a.fw]),
   )
   return [...labels]
-    .sort(([, a], [, b]) => a.localeCompare(b))
-    .map(([key, label]) => ({ value: key, label, count: pool.filter((a) => a.framework === key).length }))
+    .sort(byLabel)
+    .map(([key, label]) => ({ value: key, label, count: pool.filter((a) => a.fwKey === key).length }))
 })
 
 // Picking another language drops a framework that isn't one of its own.

@@ -159,11 +159,15 @@ search by rule label, path, service, or parameter.
 
 Clicking any row or map link opens a full-window detail sheet. Use the header arrows to step through
 the current filtered/sorted list, `Esc` or the back button to return, and **Copy issue** to copy a
-ready-to-paste Markdown issue for GitHub or Jira.
+ready-to-paste Markdown issue for GitHub or Jira, with the fix in a code block of the app's language.
 
 - **Vulnerability view**: `Input → Code → Sink` flow, highlighted sink evidence, OWASP remediation
   guide with vulnerable vs. safe code snippets, triage controls + notes, related attacks on the same
   code, and technical details with copyable call stack.
+- **Fixes in your app's language**: the remediation guide speaks Python, Node.js, Java or Go,
+  whichever the app is written in (an app in another language gets the Python one, and the guide
+  says so). Each language's guides live in one file under
+  [`dashboard/src/guides/`](../dashboard/src/guides).
 - **Attack view**: outcome banner, copyable payload, highlighted sink call, latest attempts timeline,
   and one-click link to the underlying vulnerability.
 
