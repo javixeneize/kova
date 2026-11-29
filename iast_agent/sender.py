@@ -9,6 +9,7 @@ import atexit
 import json
 import os
 import queue
+import sys
 import threading
 import time
 import urllib.error
@@ -88,7 +89,7 @@ def configure(collector: str, token: str = "") -> None:
 
 def send_routes(service: str, framework: str, routes: List[dict]) -> None:
     """Report the app's exposed HTTP routes in a daemon thread without blocking startup."""
-    if not _url or not routes:
+    if not _url or not routes or sys.is_finalizing():
         return
     target = _url[: -len("/api/findings")] + "/api/routes" if _url.endswith("/api/findings") else _url
     payload = {"service": service, "framework": framework, "routes": routes}
@@ -194,7 +195,7 @@ def _ensure_worker() -> "queue.Queue[dict]":
             _queue = queue.Queue(maxsize=1000)
             _thread = None
             _pid = pid
-        if _thread is None or not _thread.is_alive():
+        if (_thread is None or not _thread.is_alive()) and not sys.is_finalizing():
             q = _queue
             _thread = threading.Thread(target=_work, args=(q,), name="iast-sender", daemon=True)
             _thread.start()

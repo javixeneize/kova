@@ -89,15 +89,15 @@ def on_request_end(callback: Optional[Callable[[RequestContext], None]]) -> None
     _on_request_end = callback
 
 
-def end(token) -> None:
+def end(token, notify: bool = True) -> None:
     ctx = _current.get()
     try:
         _current.reset(token)
     except (ValueError, RuntimeError):
         _current.set(None)
     # Only the outermost context is the request: an inner one (a WSGI app wrapped twice) would
-    # count it again.
-    if ctx is not None and _on_request_end is not None and _current.get() is None:
+    # count it again; streaming response resumes pass notify=False for the same reason.
+    if notify and ctx is not None and _on_request_end is not None and _current.get() is None:
         try:
             _on_request_end(ctx)
         except Exception:

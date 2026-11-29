@@ -34,7 +34,7 @@ def _wrap_streaming(response, ctx: RequestContext) -> None:
                 async for chunk in inner:
                     yield chunk
             finally:
-                end(token)
+                end(token, notify=False)
 
         response.streaming_content = _aiter()
     else:
@@ -46,7 +46,7 @@ def _wrap_streaming(response, ctx: RequestContext) -> None:
                 for chunk in inner:
                     yield chunk
             finally:
-                end(token)
+                end(token, notify=False)
 
         response.streaming_content = _iter()
 

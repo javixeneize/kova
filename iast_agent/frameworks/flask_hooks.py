@@ -29,7 +29,7 @@ def _wrap_stream(response, ctx: RequestContext):
                 for chunk in inner:
                     yield chunk
             finally:
-                end(token)
+                end(token, notify=False)
 
         def close(self):
             close = getattr(inner, "close", None)

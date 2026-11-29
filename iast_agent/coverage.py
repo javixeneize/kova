@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import atexit
 import os
+import sys
 import threading
 import time
 from typing import Dict, List, Optional, Tuple
@@ -41,7 +42,7 @@ def _is_matched_route(ctx) -> bool:
 
 def record(ctx) -> None:
     """Count one finished request. Called for the outermost request context only."""
-    if not config().collector:
+    if sys.is_finalizing() or not config().collector:
         return
     matched = _is_matched_route(ctx)
     key = ((ctx.method or "GET").upper(), ctx.path or "/")
@@ -97,6 +98,8 @@ def report() -> None:
 
 def _start_locked() -> None:
     global _thread, _atexit_registered
+    if sys.is_finalizing():
+        return
     if _thread is None or not _thread.is_alive():
         _thread = threading.Thread(target=_loop, name="iast-coverage", daemon=True)
         _thread.start()
