@@ -6,12 +6,17 @@
 
 <h3 align="center">Find the flaws. Stop the attacks.</h3>
 
-Kova does **IAST** and **RASP** in one agent that lives inside your app:
+**Kova is a security tool for web apps that works from the inside.** Its agent runs in your app's own
+process, with no code changes, and watches every request the app serves. It does two jobs:
 
-- 🔍 **IAST** (Interactive Application Security Testing): while the app serves requests, it points at
-  the code an attacker could abuse.
-- 🛡️ **RASP** (Runtime Application Self-Protection): it shuts the door on the attacks that try, before
-  the dangerous call runs.
+- 🔍 **It finds vulnerabilities (IAST).** When a request's value reaches a dangerous call (an SQL
+  query, a shell command, a file path, an outgoing URL, a template...), Kova checks whether the code
+  lets that value change what runs, and tells you where the flaw is and how to fix it.
+- 🛡️ **It stops attacks (RASP).** When a request carries a payload that would change what runs, the
+  agent blocks it before the call happens, and the request gets a 403.
+
+A dashboard brings it all together: every app, its open vulnerabilities, the attacks on it, and the
+endpoints your tests have run.
 
 <p align="center">
   <img src="docs/images/applications.png" alt="Kova's home: every app, its open vulnerabilities and the attacks on it" width="900">
