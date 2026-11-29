@@ -1,7 +1,16 @@
 # 🧪 Testing Kova
 
-Two ways to kick the tyres: attack the demo apps yourself, or let the test suite do it. 🥊
+Two ways to kick the tyres: attack the bundled demo apps by hand, or run the automated test suite. 🥊
 
+**On this page:**
+[Try it by hand](#try-it-by-hand) ·
+[The test suite](#the-test-suite) ·
+[Building the dashboard](#the-dashboard) ·
+[Troubleshooting](#troubleshooting)
+
+---
+
+<a id="try-it-by-hand"></a>
 ## 🕹️ Try it by hand
 
 ### 1️⃣ Start a collector
@@ -10,25 +19,28 @@ Two ways to kick the tyres: attack the demo apps yourself, or let the test suite
 kova-server
 ```
 
-Open http://localhost:8800. To keep your trials apart from other data, give it a database of its own:
-`kova-server --db /tmp/kova-try.db`.
+Open `http://localhost:8800`. To keep trial data separate from your main database, pass a temporary
+SQLite file:
+
+```sh
+kova-server --db /tmp/kova-try.db
+```
 
 ### 2️⃣ Run the demo apps through the agent
 
-`tests/fixtures` has small apps with bugs of each kind. Most send their requests through the
-framework's test client, so they need no server and no port: each argument is one request, and the
-app prints its status.
+`tests/fixtures/` includes small vulnerable apps covering every rule and framework. Most drive
+requests through the framework's test client, so they need no open port:
 
-| App | Framework | Bugs | Needs |
+| App | Framework | Bugs covered | Dependencies |
 |---|---|---|---|
-| `rules_app.py` | Flask | one per rule: files, SSRF, `eval`, templates, pickle, weak hashes, regular expressions, redirects, XSS, cookies | Flask |
-| `data_app.py` | Flask | MongoDB, LDAP and XML, safe and not | pymongo, ldap3, lxml |
-| `fastapi_app.py` | FastAPI | SQL injection (query, path and JSON body) and command injection | FastAPI; uvicorn for a real server |
-| `django_app.py` | Django | the same kinds as the FastAPI app | Django; uvicorn for a real server |
-| `wsgi_app.py` | plain WSGI | SQL and command injection, through `IastMiddleware` | nothing |
-| `db_app.py` | Flask | PostgreSQL and MariaDB with every driver | the drivers and running databases |
+| `rules_app.py` | Flask | Path traversal, SSRF, `eval`, SSTI, `pickle`, weak hashes, ReDoS, open redirect, reflected XSS, insecure cookies | `flask` |
+| `data_app.py` | Flask | MongoDB NoSQLi, LDAP injection, XXE (safe and unsafe variants) | `flask`, `pymongo`, `ldap3`, `lxml` |
+| `fastapi_app.py` | FastAPI | SQL injection (query, path, JSON body) and command injection | `fastapi` (`uvicorn` for live server) |
+| `django_app.py` | Django | SQL injection and command injection (sync & ASGI) | `django` (`uvicorn` for live server) |
+| `wsgi_app.py` | Plain WSGI | SQL and command injection via `IastMiddleware` | Standard library only |
+| `db_app.py` | Flask | PostgreSQL & MariaDB across all supported drivers | DB drivers + local DB binaries |
 
-Each rule, first with a harmless value and then with an attack:
+Exercise each core rule — first with a benign value, then with an attack:
 
 ```sh
 kova --collector http://localhost:8800 --service rules-demo -- python tests/fixtures/rules_app.py \
@@ -41,11 +53,11 @@ kova --collector http://localhost:8800 --service rules-demo -- python tests/fixt
   'GET /hello?name=<script>alert(1)</script>' 'GET /hash?password=hunter2' 'GET /login'
 ```
 
-Every payload is harmless to your machine: the files live in a temporary folder, the SSRF goes to a
-closed local port, and the code that runs is `os.getcwd()`.
+All payloads are safe locally: files live in a temporary directory, SSRF targets a closed loopback
+port, and `eval` only runs `os.getcwd()`.
 
-MongoDB, LDAP and XML (nothing leaves the machine: MongoDB points at a closed port, since the agent
-checks the call before pymongo connects, and LDAP is ldap3's in-memory directory):
+Try MongoDB, LDAP, and XML (nothing leaves your machine: MongoDB points at a closed port because Kova
+inspects before connecting, and LDAP uses `ldap3`'s in-memory mock server):
 
 ```sh
 kova --collector http://localhost:8800 --service data-demo -- python tests/fixtures/data_app.py \
@@ -55,99 +67,117 @@ kova --collector http://localhost:8800 --service data-demo -- python tests/fixtu
   '{"method": "POST", "path": "/mongo/login", "json": {"user": "admin", "password": {"$ne": null}}}'
 ```
 
-### 3️⃣ Or with a real server
+### 3️⃣ Or run a live server with `curl`
 
-Start the FastAPI demo with the agent:
+Start the FastAPI demo under Kova:
 
 ```sh
 kova --collector http://localhost:8800 --service fastapi-demo -- \
   python -m uvicorn tests.fixtures.fastapi_app:app --port 8000
 ```
 
-and send it requests from another terminal:
+Send requests from another terminal:
 
 ```sh
-curl 'http://localhost:8000/user?name=alice'                            # vulnerable
-curl -G 'http://localhost:8000/user' --data-urlencode "name=' OR '1'='1"   # attack: every user comes back
-curl 'http://localhost:8000/echo?msg=hello'                             # vulnerable
-curl -G 'http://localhost:8000/echo' --data-urlencode 'msg=hi; id'      # attack
+curl 'http://localhost:8000/user?name=alice'                              # vulnerable
+curl -G 'http://localhost:8000/user' --data-urlencode "name=' OR '1'='1"  # attack: dumps all rows
+curl 'http://localhost:8000/echo?msg=hello'                               # vulnerable
+curl -G 'http://localhost:8000/echo' --data-urlencode 'msg=hi; id'        # attack
 ```
 
-The Django demo runs the same way: `python -m uvicorn tests.fixtures.django_app:application`.
+The Django ASGI demo runs the same way with `python -m uvicorn tests.fixtures.django_app:application`.
 
-### 4️⃣ Block the attacks
+### 4️⃣ Block attacks in RASP mode
 
-Add `--mode block` and send the same requests: the harmless ones still get a 200, the attacks a 403.
-In the dashboard, those attacks move from Exploited to Blocked.
+Add `--mode block` and repeat: benign requests still get `200`, while exploit payloads receive `403`
+and appear as **Blocked** in the dashboard:
 
 ```sh
 kova --mode block --collector http://localhost:8800 --service rules-demo -- python tests/fixtures/rules_app.py \
   'GET /file?name=hello.txt' 'GET /file?name=../secret.txt'
 ```
 
-### 5️⃣ What to look for in the dashboard
+### 5️⃣ What to verify in the dashboard
 
-- **Applications**: one card per demo app, with its open vulnerabilities and its attacks.
-- **Vulnerabilities**: one row per bug, with the attacks on it in the Attacks column. A bug you sent
-  both requests to shows up once, attacked.
-- **Attacks**: the attacks you sent, blocked or not.
-- **Endpoints**: the demo's routes, with the requests each one served. The routes you sent nothing to
-  are **Not executed**.
-- **Triage**: mark a vulnerability as a false positive, and its attacks leave the Attacks page and
-  every count.
+- **Applications**: one card per demo app with severity breakdown and attack outcome counts.
+- **Vulnerabilities**: one folded row per flaw (benign + attack requests merge into one vulnerability
+  showing its attack count).
+- **Attacks**: every attack vector tried, split by Blocked vs. Exploited.
+- **Endpoints & Map**: discovered routes, hit counts, unexercised routes (**Not executed**), and
+  exact drilldown from any endpoint or sink into Vulnerabilities.
+- **Triage**: marking a vulnerability as **False positive** removes its attacks from Attacks and all
+  totals.
 
-### 🎁 Bonus: iast-demo
+### 🎁 Bonus: `iast-demo`
 
-[iast-demo](https://github.com/javixeneize/iast-demo) is a vulnerable Flask app. From its folder,
-`examples/drive_demo.py` sends it a few requests, harmless and not:
+[iast-demo](https://github.com/javixeneize/iast-demo) is a standalone vulnerable Flask app. From its
+directory, run:
 
 ```sh
 kova --collector http://localhost:8800 --service iast-demo -- python /path/to/kova/examples/drive_demo.py
 ```
 
+<a id="the-test-suite"></a>
 ## ✅ The test suite
+
+Run all tests from the repository root:
 
 ```sh
 python -m unittest discover -s tests -t .
 ```
 
-One file, or one test:
+Run a single test file or individual test case:
 
 ```sh
-python -m unittest tests.test_server
+python -m unittest tests.test_server -v
+python -m unittest tests.test_audit_fixes -v
 python -m unittest tests.test_server.Collector.test_an_attack_follows_its_vulnerability
 ```
 
-The tests that need something not installed are skipped:
+Tests whose optional libraries are not installed skip cleanly:
 
-- the collector's tests need Flask;
-- the framework tests need Django and FastAPI;
-- the NoSQL, LDAP and XML tests need pymongo, ldap3 and lxml, and no server;
-- the database tests need the drivers (psycopg 3, psycopg2, asyncpg, PyMySQL...) and the PostgreSQL
-  and MariaDB programs (`initdb`, `pg_ctl`, `mariadb-install-db`, `mariadbd`). They start throwaway
-  servers in a temporary folder, listening only on a Unix socket there, and delete them afterwards.
+- Collector tests require `flask`.
+- Framework tests require `django` and `fastapi`.
+- Data-layer tests require `pymongo`, `ldap3`, `lxml`, and optionally `PyYAML`.
+- Database integration tests require the respective drivers (`psycopg`, `psycopg2`, `asyncpg`,
+  `PyMySQL`, etc.) and local PostgreSQL/MariaDB binaries (`initdb`, `pg_ctl`, `mariadb-install-db`,
+  `mariadbd`), spinning up isolated throwaway instances over Unix sockets in temp folders.
 
-| File | What it checks |
+| File | What it tests |
 |---|---|
-| `test_rule_detection.py`, `test_sql.py`, `test_shell.py` | the verdicts, value by value: vulnerable, attack, or nothing |
-| `test_rules_end_to_end.py`, `test_data_rules.py` | every rule through a demo app run by the launcher |
-| `test_end_to_end.py`, `test_frameworks.py` | the launcher on the WSGI, Django and FastAPI demos, in report and block mode |
-| `test_drivers.py` | each database driver against real PostgreSQL and MariaDB |
-| `test_launcher.py` | the `kova` command: signals, the summary, SARIF, sending findings |
-| `test_coverage.py` | the request counts per route |
-| `test_fingerprints.py` | a finding stays the same finding when its code moves |
-| `test_agent_safety.py` | the agent does not slow the app down, break it, or report what it does right |
-| `test_server.py` | the collector: the API, the counts, triage, attacks and migrations |
-| `test_regressions.py` | bugs that were fixed, so they stay fixed |
+| `test_rule_detection.py`, `test_sql.py`, `test_shell.py` | Unit verdicts per detector: attack, vulnerable, or safe |
+| `test_rules_end_to_end.py`, `test_data_rules.py` | End-to-end rules through fixture apps run via `kova` |
+| `test_end_to_end.py`, `test_frameworks.py` | WSGI, Django, and FastAPI integrations in report and block mode |
+| `test_drivers.py` | Every SQL driver against live throwaway PostgreSQL and MariaDB servers |
+| `test_launcher.py` | `kova` CLI: signal forwarding, summaries, SARIF output, collector uploads |
+| `test_coverage.py` | Route discovery and per-route request hit counting |
+| `test_fingerprints.py` | Stable finding fingerprints across line shifts |
+| `test_agent_safety.py` | Performance bounds, fail-open safety, and zero false positives on safe code |
+| `test_server.py` | Collector REST/SSE API, twin folding, triage propagation, backlog, and DB migrations |
+| `test_regressions.py` | Historical bug fixes across detectors, frameworks, sinks, and server concurrency |
+| `test_audit_fixes.py` | Security bypasses and edge cases (redirect/IPv6 SSRF, ReDoS, SSTI, MySQL `@@`, pickle/YAML, asyncio subshells, secret scrubbing, streaming, API validation, exact path/sink filtering, CSV/SARIF hardening) |
 
+<a id="the-dashboard"></a>
 ## 🖥️ The dashboard
 
-The dashboard has no test suite of its own. Before committing a change to it:
+Before committing frontend edits in `dashboard/`:
 
 ```sh
 cd dashboard
 npm run build
 ```
 
-It must build without errors. Then look at it with a collector that has data (the demo apps above):
-in the light and dark themes, and in a narrow window.
+Verify the build succeeds with zero errors, then inspect the running collector (`kova-server`) in
+both **Light** and **Dark** themes and narrow viewports.
+
+<a id="troubleshooting"></a>
+## 🩺 Troubleshooting
+
+- **No findings appearing**: run with `IAST_DEBUG=1` to see any agent or collector warnings on stderr,
+  and verify the target app actually served requests hitting instrumented sinks.
+- **Collector port already in use**: start `kova-server --port 8801` and pass
+  `--collector http://localhost:8801` to `kova`.
+- **App installed inside `site-packages`**: if your app code is installed as a wheel and Kova skips
+  frames as third-party library code, set `IAST_APP_PACKAGES=my_app_pkg` (comma-separated).
+- **Offline SARIF / late upload**: generate SARIF directly with `python -m iast_agent.sarif iast-findings.jsonl`
+  or upload a saved JSONL file later with `python -m iast_agent.upload iast-findings.jsonl --collector http://localhost:8800`.

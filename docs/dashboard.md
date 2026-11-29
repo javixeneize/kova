@@ -1,8 +1,20 @@
 # 📊 The collector and the dashboard
 
-The collector is where every agent reports. It keeps it all in one SQLite file and serves the dashboard
-and its API. It needs Flask and nothing else: the dashboard ships already built inside it. 📦
+The collector (`kova-server`) is where every agent reports. It stores findings, events, routes, and
+triage notes in a single SQLite file and serves the dashboard and its REST/SSE API. It requires only
+Flask: the dashboard is pre-built inside `iast_server/static/`, so Node is not needed at runtime. 📦
 
+**On this page:**
+[Starting the collector](#starting-the-collector) ·
+[Security & reverse proxy](#security) ·
+[The data](#the-data) ·
+[The dashboard](#the-dashboard) ·
+[The API](#the-api) ·
+[Working on the dashboard](#working-on-the-dashboard)
+
+---
+
+<a id="starting-the-collector"></a>
 ## 🚀 Starting the collector
 
 ```sh
@@ -16,7 +28,7 @@ Without installing, from a checkout with Flask available:
 python -m iast_server
 ```
 
-It prints where it listens and which database it uses. Open that address in a browser:
+It prints where it listens and which database it uses:
 
 ```text
 Kova 0.1.0 on http://localhost:8800 (database: /path/to/iast.db)
@@ -24,166 +36,192 @@ Kova 0.1.0 on http://localhost:8800 (database: /path/to/iast.db)
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--host` | `127.0.0.1` | the address to listen on; `0.0.0.0` for a shared server |
-| `--port` | `8800` | the port |
-| `--db` | `IAST_SERVER_DB`, else `iast.db` | the SQLite file, created if missing |
-| `--token` | `IAST_SERVER_TOKEN` | agents must send `Authorization: Bearer <token>` |
-| `--allowed-host` | none | another host name the dashboard is opened by (repeatable) |
+| `--host` | `127.0.0.1` | Bind address (`0.0.0.0` for a shared server behind a reverse proxy) |
+| `--port` | `8800` | Listen port |
+| `--db` | `IAST_SERVER_DB`, else `iast.db` | SQLite database path (created automatically if missing) |
+| `--token` | `IAST_SERVER_TOKEN` | Require `Authorization: Bearer <token>` on agent ingestion endpoints |
+| `--allowed-host` | None | Extra allowed `Host` header value for shared deployments (repeatable) |
 
-Agents point at it with `--collector http://<host>:<port>` (and `--token` when it has one). See
+Agents point at it with `--collector http://<host>:<port>` (and `--token` when configured). See
 [agent.md](agent.md).
 
-## Security
+<a id="security"></a>
+## 🔒 Security & reverse proxy
 
-The collector stores attack payloads and request values, so it is careful with them:
+The collector stores attack payloads, request paths, and stack traces, so it defaults to strict
+local-only settings:
 
-- It listens on 127.0.0.1 and accepts only `localhost` Host headers, against DNS rebinding. For a
-  shared server, add `--host 0.0.0.0 --allowed-host kova.example.internal`.
-- With `--token`, agents must send the token to report. Without one, anyone who reaches the port can
-  send findings; the collector warns about it when it listens beyond localhost.
-- The API accepts JSON only, so a form on another site cannot post to it.
-- The dashboard never renders findings as HTML, and is served with a strict Content-Security-Policy.
-- There are no users or login yet: on a shared server, put the dashboard behind your SSO proxy.
-- Behind a proxy, keep response buffering off for `/api/stream` (the collector already sends
-  `X-Accel-Buffering: no` for nginx).
+- **DNS rebinding protection**: binds to `127.0.0.1` and accepts only `localhost` / `127.0.0.1` /
+  `[::1]` `Host` headers by default. For a shared server, pass `--host 0.0.0.0 --allowed-host kova.example.internal`.
+- **Agent token vs. dashboard access**: `--token` authenticates agent `POST` ingestion
+  (`/api/findings`, `/api/routes`, `/api/hits`). The dashboard UI and its read/triage endpoints have no
+  built-in login yet — when listening on a non-local address, put `kova-server` behind your SSO or
+  authenticating reverse proxy (the server logs a reminder at startup).
+- **CSRF & XSS defenses**: state-changing API endpoints require JSON (`Content-Type: application/json`),
+  the dashboard never renders finding data with `v-html`, CSV exports escape spreadsheet formulas, and
+  responses ship with a strict `Content-Security-Policy`.
+- **SSE stream limits**: `/api/stream` caps concurrent open streams (default `64`, returning HTTP `503`
+  when full) and sets `X-Accel-Buffering: no`.
 
+Example **nginx** location for `/api/stream` behind SSO:
+
+```nginx
+location /api/stream {
+    proxy_pass http://127.0.0.1:8800;
+    proxy_http_version 1.1;
+    proxy_set_header Host kova.example.internal;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_read_timeout 3600s;
+}
+```
+
+<a id="the-data"></a>
 ## 🗄️ The data
 
-Everything lives in the SQLite file given by `--db` (`iast.db` in the folder you start the collector
-from, by default).
+Everything lives in one SQLite database (`--db`, defaulting to `iast.db` in the working directory):
 
-- **Do not commit it or share it.** It holds what the agents saw: attack payloads, parameter values,
-  and file paths from the machines the apps ran on. The repository's `.gitignore` leaves out `*.db`
-  and any copy of it.
-- Each report is kept as an event for 30 days, for the charts and the attack counts. Findings and
-  their triage are kept until you delete them.
-- When a new version of the collector changes the database, it migrates it as it starts. Copy the
-  file first if you want to keep the old one: `sqlite3 iast.db ".backup iast.db.before-upgrade"`.
-- To delete one app's data, open the app and use the bin button at the top right. To start from
-  nothing, stop the collector and delete the file.
+- **Do not commit or share `iast.db`.** It contains observed payloads, request parameters, and stack
+  paths. The repository `.gitignore` excludes `*.db`.
+- **Retention**: individual events are retained for **30 days** (feeding charts and 30-day attack
+  counts). Findings, discovered routes, and triage notes are kept until you delete an app or reset the
+  file.
+- **Automatic migrations**: schema upgrades run automatically on startup. To back up first:
+  `sqlite3 iast.db ".backup iast.db.before-upgrade"`.
+- **Deleting data**: click the trash icon on an app's card or top bar to purge one app, or stop
+  `kova-server` and remove the `.db` file to start clean.
 
+<a id="the-dashboard"></a>
 ## 🖥️ The dashboard
 
-The bar at the top has the app switcher (Kova / app), the page tabs, the export button and, inside an
-app, the button that deletes its data. The theme switch (light, system or dark; dark by default) is
-at the bottom of every page. 🌗
+The top bar holds the app switcher (`Kova / All applications` or the selected app), section tabs,
+the **Export** menu, and (inside an app) the delete button. The theme switch (**Light**, **System**,
+or **Dark**; dark by default) sits in the footer. 🌗
 
 ### 🏠 Applications
 
-The home page, with every app that has reported.
+The home screen lists every application that has reported findings or routes.
 
 ![The applications home](images/applications.png)
 
-- **Filters**, which stack: **Language**, then **Framework**, which offers the frameworks of the
-  language you picked; **Max severity**, the worst vulnerability an app has open; and **Attacks**, how
-  the attacks on it ended (exploited, all blocked, no attacks). Each value says how many apps it would
-  leave.
-- **Open vulnerabilities** and **Attacks**, the tiles, add up the apps the filters leave. The total
-  opens the Vulnerabilities table on those apps; a severity box, only that severity; the Attacks tile,
-  their attack history.
-- One card per app: its language and framework, its open vulnerabilities by severity, its top issue,
-  and its attacks. The order can be by severity, most attacked, most recent or name.
+- **Stacking filters**: filter by **Language**, **Framework** (scoped to the chosen language),
+  **Max severity**, and **Attacks** outcome (*Exploited*, *All blocked*, *No attacks*). Each option
+  displays the live matching count.
+- **Summary tiles**: **Open vulnerabilities** and **Attacks** total the currently filtered apps.
+  Clicking the total or any severity box opens the Vulnerabilities table pre-scoped to those apps;
+  clicking the Attacks tile opens their attack log.
+- **App cards**: show language/framework tags, open count by severity, top issue, attack summary, and
+  sorting by *Severity*, *Most attacked*, *Recent*, or *A–Z*.
 
 ### 📱 Inside an app
 
-**Overview.** The app's tiles: its open vulnerabilities by severity, its attacks (total, blocked,
-exploited and attack vectors) and its endpoints. Below, its attacks over time (24 hours to 30 days,
-as a chart or a table) beside its open vulnerabilities, the most severe first.
+**Overview.** Summary tiles for open vulnerabilities, attacks (total, blocked, exploited, distinct
+attack vectors), and discovered/executed endpoints. Below: attacks over time (`Auto`, `1h`, `24h`,
+`7d`, `30d`, toggleable between chart and table) next to the most severe open vulnerabilities.
 
 ![An app's overview](images/overview.png)
 
-**Vulnerabilities.** One row per vulnerability, with its severity, the finding, the attacks on it
-(how many, and whether they were blocked or got through), the endpoint, and when it was last seen and
-first detected, and its status. You can search, filter by severity, rule and status, and sort by any
-column. Select rows to change their status together, with a note. Without an app, the table shows
-every app's, with an App column; from the home's tiles, it opens on the apps you filtered.
+**Vulnerabilities.** One row per vulnerability (twins folded), with severity, rule, attacks on that
+code, endpoint, last seen, first detected, and triage status. Supports search, severity/rule/status
+filters, exact `Endpoint` and `Sink` drilldown filters, column sorting, compact/comfortable density,
+and checkbox selection for bulk triage with an optional note.
 
 ![The vulnerabilities table](images/vulnerabilities.png)
 
-**Attacks.** The attack history: one row per attack vector, with its attempts and whether they were
-blocked or got through, the endpoint, and when it was last and first tried. It shows the last 30 days
-by default, like the tiles; you can pick 24 hours, 7 days or everything. Attacks have no status of
-their own: their vulnerability's triage applies to them (see
-[triage](how-it-works.md#triage)).
+**Attacks.** Attack history with one row per attack vector, showing blocked vs. exploited attempts,
+endpoint, and last/first seen. Defaults to the last **30 days** (matching the tiles) with `24h`, `7d`,
+`30d`, and `All` toggles plus outcome filtering (*All*, *Blocked*, *Exploited*). Triage status comes
+from the underlying vulnerability (see [triage](how-it-works.md#triage)).
 
 ![The attack history](images/attacks.png)
 
-**Endpoints.** Every route of the app: how many requests ran it, its open vulnerabilities, the attacks
-on it and when a request last exercised it. The bar at the top says how many endpoints requests have
-run; **Not executed** ones are code the agent has not checked yet. A row with findings opens them in the
-Vulnerabilities table. The routes and the request counts come from the agent: it sends the app's
-routes when the app starts, and counts the requests each one serves. An app last run with an older
-agent has neither, so its table only lists the endpoints with findings, without the Requests column
-or the coverage bar; run it again with the current agent to get them.
+**Endpoints.** Every route of the app: request hit count, open vulnerabilities, attacks, and last
+exercised timestamp. The coverage bar shows how many discovered routes have actually executed;
+**Not executed** routes highlight code your tests have not reached yet. Clicking any route with
+findings opens the Vulnerabilities table filtered cleanly to that exact endpoint (including
+parameterized templates like `/items/<int:id>`).
 
 ![The endpoints table](images/endpoints.png)
 
-**Map.** The endpoints on the left, the dangerous calls they reach on the right, grouped by kind
-(database, commands, files, network...), and the links between them coloured by state. Hover over a
-link to see the finding, click it to open it, and download the map as SVG.
+**Map.** Interactive attack-surface graph with endpoints on the left, sinks grouped by category on the
+right (Database, OS commands, Files, Network, XML, Templates, LDAP, Code, Hashing, Regex, Responses),
+and cubic links colored by state (*Exploited*, *Attack blocked*, *Vulnerable*, *Fixed or triaged*).
+Hover a link to follow its path and inspect the finding, click a link to open its detail, click an
+endpoint or sink box to filter Vulnerabilities, or export a self-contained **SVG**.
 
 ![The map of endpoints and dangerous calls](images/map.png)
 
-**Live.** Reports as the agents send them. It starts empty ("from now"), or shows the last 15 minutes
-to 7 days. You can pause it, filter it and search it.
+**Live.** Real-time SSE feed starting from *"From now"* (or switchable to `15m`, `1h`, `24h`, `7d`
+history), with pause/resume buffering, kind filters (*All*, *Exploits*, *Blocked*, *Vulnerable*), and
+search by rule label, path, service, or parameter.
 
-### 🔬 A vulnerability or an attack
+### 🔬 Vulnerability & attack detail
 
-Clicking a row opens it over the whole window. Use the arrows to go to the previous or next one, and
-`Esc` or the back button to go back to the list. **Copy issue** copies it as Markdown for GitHub or
-Jira.
+Clicking any row or map link opens a full-window detail sheet. Use the header arrows to step through
+the current filtered/sorted list, `Esc` or the back button to return, and **Copy issue** to copy a
+ready-to-paste Markdown issue for GitHub or Jira.
 
-- **A vulnerability** shows the flow (the input, the code, the dangerous call), what reached the call
-  with the request's input highlighted, how to fix it, its triage and notes, the attacks on the same
-  code, and the technical details with the stack.
-- **An attack** shows how it ended, the payload, what it did at the dangerous call, its latest
-  attempts, and the vulnerability behind it.
+- **Vulnerability view**: `Input → Code → Sink` flow, highlighted sink evidence, OWASP remediation
+  guide with vulnerable vs. safe code snippets, triage controls + notes, related attacks on the same
+  code, and technical details with copyable call stack.
+- **Attack view**: outcome banner, copyable payload, highlighted sink call, latest attempts timeline,
+  and one-click link to the underlying vulnerability.
 
 ![A vulnerability, over the whole window](images/vulnerability.png)
 
-While you look at an app's overview or attacks, a notification appears when an attack is blocked or
-gets through.
+While viewing an app's Overview or Attacks tab, real-time toast notifications appear as attacks arrive.
 
 ### 📦 Export
 
-The export button downloads the findings of the Vulnerabilities table, with its filters, or the
-attacks, from the Attacks and Live pages, as SARIF, CSV or JSON.
+The **Export** button downloads the current scope as **SARIF 2.1.0** (`.sarif`), **CSV** (`.csv`,
+formula-injection safe), or **Raw JSON** (`.json`):
 
+- On **Vulnerabilities** (and Overview / Endpoints / Map): exports folded vulnerabilities
+  (`view=vulnerabilities`) respecting the active table filters on the Vulnerabilities tab.
+- On **Attacks** / **Live**: exports attacks (`kind=exploit&exclude_fp=1`), excluding false positives.
+
+<a id="the-api"></a>
 ## 🔗 The API
 
-All of it is JSON. The agents use the `POST` routes; the dashboard, the rest.
+All endpoints speak JSON (except `/api/stream` which is `text/event-stream` and `/api/export` which
+sets file download headers). Agent `POST` routes honor `--token` when enabled.
 
-| Route | What it does |
+| Route | Description |
 |---|---|
-| `POST /api/findings` | report findings: one, or a list of up to 1000 (agents) |
-| `POST /api/routes` | report an app's routes (agents) |
-| `POST /api/hits` | report how many requests each route served (agents) |
-| `GET /api/summary` | counts for every app, or for one with `service=` |
-| `GET /api/findings` | the findings; `view=vulnerabilities` gives one row per vulnerability with its attacks; filters `service`, `services` (a comma list), `severity`, `rule`, `kind`, `status` and `q`; `sort`, `order`, `limit` |
-| `GET /api/findings/<id>` | one finding, with its notes, latest attempts and related findings |
-| `PATCH /api/findings/<id>` | change its status (`{"status": "fixed", "note": "..."}`) |
-| `POST /api/findings/bulk` | change the status of several (`{"ids": [...], "status": "...", "note": "..."}`) |
-| `POST /api/findings/<id>/notes` | add a note |
-| `DELETE /api/findings/<id>/notes/<note>` | delete a note |
-| `GET /api/activity` | reports over time (`service`, `window`: `1h`, `24h`, `7d`, `30d`) |
-| `GET /api/map` | an app's endpoints, the calls they reach and the findings on them (`service`) |
-| `GET /api/events` | the latest reports (`service`, `limit`, `since`) |
-| `GET /api/stream` | server-sent events: each batch of new reports, as `reports` events |
-| `GET /api/export` | the findings as `format=sarif`, `csv` or `json`, with the same filters |
-| `DELETE /api/services/<name>` | delete everything about one app |
+| `POST /api/findings` | Ingest one finding or a batch of up to `1000` (agents) |
+| `POST /api/routes` | Register discovered routes for an app, up to `1000` per batch (agents) |
+| `POST /api/hits` | Report per-route request hit counts (agents) |
+| `GET /api/summary` | Global or single-app (`service=`) counts, severities, rules, and top open paths |
+| `GET /api/findings` | List findings; supports `view=vulnerabilities` (twin folding), `service`, `services` (comma list), `severity`, `rule`, `kind`, `status`, `path` (exact or route template), `sink`, `exclude_fp=1`, `q`, `sort`, `order`, `limit` |
+| `GET /api/findings/<id>` | Full finding detail with `notes`, recent `events`, and `related` findings |
+| `PATCH /api/findings/<id>` | Update triage status (`{"status": "fixed", "note": "..."}`) |
+| `POST /api/findings/bulk` | Bulk-update status (`{"ids": [...], "status": "...", "note": "..."}`) |
+| `POST /api/findings/<id>/notes` | Add a triage note (`{"text": "..."}`) |
+| `DELETE /api/findings/<id>/notes/<note>` | Delete a triage note |
+| `GET /api/activity` | Event counts per time bucket (`service`, `window`: `auto`, `1h`, `24h`, `7d`, `30d`) |
+| `GET /api/backlog` | Open vulnerabilities by severity over time (`service`, `window`: `auto`, `1h`, `24h`, `7d`, `30d`) |
+| `GET /api/map` | Endpoints, sinks, edges, and coverage stats for one app (`service=` required) |
+| `GET /api/events` | Recent agent reports (`service`, `after`, `limit`, `since`) |
+| `GET /api/stream` | Server-sent events (`reports` batches; supports `Last-Event-ID`; returns `503` if max streams reached) |
+| `GET /api/export` | Export `format=sarif`, `csv`, or `json` with the same filters as `GET /api/findings` |
+| `DELETE /api/services/<name>` | Permanently delete all findings, routes, notes, and events for one app |
 
+Common HTTP error codes: `400` invalid payload or parameter · `401` missing/invalid bearer token ·
+`403` disallowed `Host` header · `404` unknown finding/note · `503` too many concurrent SSE streams.
+
+<a id="working-on-the-dashboard"></a>
 ## 🛠️ Working on the dashboard
 
-The dashboard's source is in `dashboard/`: Vue 3, Vite and Tailwind. You need Node 20.19 or later
-(or 22.12 or later).
+The frontend source lives in `dashboard/` (Vue 3, Vite, Tailwind CSS) and requires **Node 20.19+**
+(or **22.12+**):
 
 ```sh
 cd dashboard
 npm install
-npm run dev      # serves the dashboard with hot reload, and sends /api to the collector on 127.0.0.1:8800
-npm run build    # writes the built dashboard to iast_server/static
+npm run dev      # hot-reload dev server proxying /api to 127.0.0.1:8800
+npm run build    # compiles production bundle into iast_server/static/
 ```
 
-Keep a collector running on port 8800 while you use `npm run dev`. The built dashboard in
-`iast_server/static` is committed, so the collector runs without Node: build it again before you
-commit dashboard changes.
+Keep `kova-server` running on port `8800` during `npm run dev`. Because `iast_server/static/` is
+committed so the collector runs without Node, always run `npm run build` before committing dashboard
+changes.
