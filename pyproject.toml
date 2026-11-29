@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kova"
+version = "0.1.0"
+description = "IAST and RASP for Python web apps: finds vulnerabilities from inside the running app and stops attacks, without changing its code"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+server = ["flask>=3.0"]
+
+[project.scripts]
+kova = "iast_agent.cli:run_main"
+kova-server = "iast_server.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["iast_agent*", "iast_server*"]
+
+[tool.setuptools.package-data]
+iast_agent = ["bootstrap/sitecustomize.py"]
+iast_server = ["static/*.html", "static/*.png", "static/assets/*"]

@@ -1,0 +1,475 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Crystal palette taken from the Kova logo: deep navy, electric blue-violet (#5545F0) and the cyan
+   and coral glints on the glass K. Surfaces are translucent panes over a fixed aurora, so the page
+   colour shows through them. Light mode is the same idea as frosted ice. */
+:root {
+  color-scheme: light;
+  --page: #eef0ff;
+  --aurora:
+    radial-gradient(60rem 40rem at 92% 108%, rgba(85, 69, 240, 0.14), transparent 62%),
+    radial-gradient(52rem 34rem at -4% -10%, rgba(122, 223, 245, 0.28), transparent 60%),
+    radial-gradient(40rem 26rem at 58% -12%, rgba(167, 155, 255, 0.2), transparent 65%),
+    radial-gradient(28rem 22rem at 104% 44%, rgba(249, 139, 140, 0.1), transparent 65%),
+    linear-gradient(180deg, #f5f7ff 0%, #eef0ff 58%, #e8ebff 100%);
+  --surface: rgba(255, 255, 255, 0.62);
+  --surface-2: rgba(79, 63, 232, 0.055);
+  --surface-3: rgba(79, 63, 232, 0.11);
+  --surface-pop: rgba(255, 255, 255, 0.93);
+  --control: rgba(255, 255, 255, 0.76);
+  --control-hover: #ffffff;
+  --field: rgba(255, 255, 255, 0.84);
+  --field-pop: rgba(255, 255, 255, 0.94);
+  --sheen: rgba(255, 255, 255, 0.45);
+  --scrim: rgba(14, 18, 51, 0.32);
+  --ink: #0e1233;
+  --ink-2: #474d78;
+  --muted: #5f6590;
+  --line: rgba(40, 36, 140, 0.14);
+  --grid: rgba(40, 36, 140, 0.08);
+  --axis: rgba(40, 36, 140, 0.2);
+  --accent: #4f3fe8;
+  --accent-ink: #3a2bc9;
+  --accent-soft: rgba(79, 63, 232, 0.1);
+  --accent-ring: rgba(79, 63, 232, 0.22);
+  --accent-2: #22b8d9;
+  --accent-glow: rgba(85, 69, 240, 0.45);
+  --brand-text: linear-gradient(100deg, var(--ink) 20%, var(--accent-ink) 90%);
+  --series-1: #e11d48;
+  --series-2: #d97706;
+  --critical: #e11d48;
+  --serious: #ea580c;
+  --warning: #b45309;
+  --good: #047857;
+  --code-bg: #0e1233;
+  --code-ink: #e9ebff;
+  --code-ink-2: #b4b9e0;
+  --code-muted: #7e85b5;
+  --pressed: #ffffff;
+  --scroll: rgba(40, 36, 140, 0.2);
+  --shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.9), 0 1px 2px rgba(30, 26, 110, 0.05),
+            0 14px 36px -16px rgba(40, 30, 150, 0.22);
+  --shadow-hover: inset 0 1px 0 0 #ffffff, 0 0 0 1px rgba(79, 63, 232, 0.1),
+                  0 18px 40px -14px rgba(85, 69, 240, 0.32);
+  --shadow-pop: inset 0 1px 0 0 rgba(255, 255, 255, 0.9), 0 24px 60px -20px rgba(30, 26, 110, 0.35);
+  --hero-bg: radial-gradient(circle at 10% 10%, rgba(106, 91, 255, 0.16), transparent 50%),
+             radial-gradient(circle at 90% 0%, rgba(122, 223, 245, 0.3), transparent 48%),
+             radial-gradient(circle at 72% 120%, rgba(249, 139, 140, 0.12), transparent 50%),
+             linear-gradient(180deg, var(--sheen), transparent 60%),
+             var(--surface);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b1030;
+    --aurora:
+      radial-gradient(60rem 40rem at 90% 110%, rgba(85, 69, 240, 0.3), transparent 62%),
+      radial-gradient(50rem 34rem at 0% -8%, rgba(58, 47, 192, 0.32), transparent 60%),
+      radial-gradient(36rem 24rem at 66% 0%, rgba(122, 223, 245, 0.08), transparent 65%),
+      radial-gradient(28rem 22rem at 104% 46%, rgba(249, 139, 140, 0.06), transparent 65%),
+      linear-gradient(180deg, #0a0e2a 0%, #0e1238 55%, #141950 100%);
+    --surface: rgba(17, 21, 58, 0.55);
+    --surface-2: rgba(165, 175, 255, 0.075);
+    --surface-3: rgba(165, 175, 255, 0.14);
+    --surface-pop: rgba(13, 17, 48, 0.94);
+    --control: rgba(165, 175, 255, 0.08);
+    --control-hover: rgba(165, 175, 255, 0.15);
+    --field: rgba(6, 9, 32, 0.52);
+    --field-pop: rgba(8, 11, 36, 0.85);
+    --sheen: rgba(255, 255, 255, 0.045);
+    --scrim: rgba(3, 5, 22, 0.6);
+    --ink: #f4f5ff;
+    --ink-2: #aeb4da;
+    --muted: #8a91bd;
+    --line: rgba(165, 175, 255, 0.15);
+    --grid: rgba(165, 175, 255, 0.09);
+    --axis: rgba(165, 175, 255, 0.22);
+    --accent: #6b5bff;
+    --accent-ink: #b7aeff;
+    --accent-soft: rgba(107, 91, 255, 0.2);
+    --accent-ring: rgba(150, 140, 255, 0.3);
+    --accent-2: #7adff5;
+    --accent-glow: rgba(85, 69, 240, 0.7);
+    --brand-text: linear-gradient(100deg, #ffffff 10%, #c9c2ff 55%, #7adff5 95%);
+    --series-1: #fb7185;
+    --series-2: #fbbf24;
+    --critical: #fb7185;
+    --serious: #fb923c;
+    --warning: #fbbf24;
+    --good: #34d399;
+    --code-bg: rgba(5, 8, 28, 0.66);
+    --code-ink: #e9ebff;
+    --code-ink-2: #b4b9e0;
+    --code-muted: #7e85b5;
+    --pressed: rgba(255, 255, 255, 0.12);
+    --scroll: rgba(165, 175, 255, 0.22);
+    --shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(3, 5, 25, 0.35),
+              0 16px 40px -18px rgba(3, 5, 25, 0.75);
+    --shadow-hover: inset 0 1px 0 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(122, 108, 255, 0.22),
+                    0 18px 44px -16px rgba(85, 69, 240, 0.55);
+    --shadow-pop: inset 0 1px 0 0 rgba(255, 255, 255, 0.08), 0 28px 70px -20px rgba(2, 3, 18, 0.85);
+    --hero-bg: radial-gradient(circle at 10% 10%, rgba(106, 91, 255, 0.3), transparent 50%),
+               radial-gradient(circle at 92% 0%, rgba(122, 223, 245, 0.14), transparent 46%),
+               radial-gradient(circle at 72% 120%, rgba(249, 139, 140, 0.1), transparent 50%),
+               linear-gradient(180deg, var(--sheen), transparent 60%),
+               var(--surface);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b1030;
+  --aurora:
+    radial-gradient(60rem 40rem at 90% 110%, rgba(85, 69, 240, 0.3), transparent 62%),
+    radial-gradient(50rem 34rem at 0% -8%, rgba(58, 47, 192, 0.32), transparent 60%),
+    radial-gradient(36rem 24rem at 66% 0%, rgba(122, 223, 245, 0.08), transparent 65%),
+    radial-gradient(28rem 22rem at 104% 46%, rgba(249, 139, 140, 0.06), transparent 65%),
+    linear-gradient(180deg, #0a0e2a 0%, #0e1238 55%, #141950 100%);
+  --surface: rgba(17, 21, 58, 0.55);
+  --surface-2: rgba(165, 175, 255, 0.075);
+  --surface-3: rgba(165, 175, 255, 0.14);
+  --surface-pop: rgba(13, 17, 48, 0.94);
+  --control: rgba(165, 175, 255, 0.08);
+  --control-hover: rgba(165, 175, 255, 0.15);
+  --field: rgba(6, 9, 32, 0.52);
+  --field-pop: rgba(8, 11, 36, 0.85);
+  --sheen: rgba(255, 255, 255, 0.045);
+  --scrim: rgba(3, 5, 22, 0.6);
+  --ink: #f4f5ff;
+  --ink-2: #aeb4da;
+  --muted: #8a91bd;
+  --line: rgba(165, 175, 255, 0.15);
+  --grid: rgba(165, 175, 255, 0.09);
+  --axis: rgba(165, 175, 255, 0.22);
+  --accent: #6b5bff;
+  --accent-ink: #b7aeff;
+  --accent-soft: rgba(107, 91, 255, 0.2);
+  --accent-ring: rgba(150, 140, 255, 0.3);
+  --accent-2: #7adff5;
+  --accent-glow: rgba(85, 69, 240, 0.7);
+  --brand-text: linear-gradient(100deg, #ffffff 10%, #c9c2ff 55%, #7adff5 95%);
+  --series-1: #fb7185;
+  --series-2: #fbbf24;
+  --critical: #fb7185;
+  --serious: #fb923c;
+  --warning: #fbbf24;
+  --good: #34d399;
+  --code-bg: rgba(5, 8, 28, 0.66);
+  --code-ink: #e9ebff;
+  --code-ink-2: #b4b9e0;
+  --code-muted: #7e85b5;
+  --pressed: rgba(255, 255, 255, 0.12);
+  --scroll: rgba(165, 175, 255, 0.22);
+  --shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(3, 5, 25, 0.35),
+            0 16px 40px -18px rgba(3, 5, 25, 0.75);
+  --shadow-hover: inset 0 1px 0 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(122, 108, 255, 0.22),
+                  0 18px 44px -16px rgba(85, 69, 240, 0.55);
+  --shadow-pop: inset 0 1px 0 0 rgba(255, 255, 255, 0.08), 0 28px 70px -20px rgba(2, 3, 18, 0.85);
+  --hero-bg: radial-gradient(circle at 10% 10%, rgba(106, 91, 255, 0.3), transparent 50%),
+             radial-gradient(circle at 92% 0%, rgba(122, 223, 245, 0.14), transparent 46%),
+             radial-gradient(circle at 72% 120%, rgba(249, 139, 140, 0.1), transparent 50%),
+             linear-gradient(180deg, var(--sheen), transparent 60%),
+             var(--surface);
+}
+
+/* The app shell is one screen high and only <main> scrolls, so the aurora stays put behind the
+   glass while the content moves over it. */
+body,
+.page-bg {
+  background: var(--aurora);
+  background-color: var(--page);
+  color: var(--ink);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll) transparent;
+}
+
+::selection {
+  background: rgba(107, 91, 255, 0.35);
+}
+
+/* Severity & status tones */
+.sev-critical { --sev: var(--critical); }
+.sev-high { --sev: var(--serious); }
+.sev-medium { --sev: var(--warning); }
+.sev-low { --sev: var(--muted); }
+.sev-chip { background: color-mix(in srgb, var(--sev) 15%, transparent); }
+.sev-icon { color: var(--sev); }
+.sev-fill { background: var(--sev); }
+
+.tone-critical { --tone: var(--critical); }
+.tone-serious { --tone: var(--serious); }
+.tone-good { --tone: var(--good); }
+.tone-accent { --tone: var(--accent); }
+.tone-warning { --tone: var(--warning); }
+.tone-bg { background: color-mix(in srgb, var(--tone) 15%, transparent); }
+.tone-icon { color: var(--tone); }
+
+/* Deterministic vibrant gradients for app avatars */
+.avatar-0 { background: linear-gradient(135deg, #6366f1, #8b5cf6); }
+.avatar-1 { background: linear-gradient(135deg, #0ea5e9, #3b82f6); }
+.avatar-2 { background: linear-gradient(135deg, #10b981, #14b8a6); }
+.avatar-3 { background: linear-gradient(135deg, #f59e0b, #f97316); }
+.avatar-4 { background: linear-gradient(135deg, #ec4899, #f43f5e); }
+.avatar-5 { background: linear-gradient(135deg, #8b5cf6, #ec4899); }
+
+/* The logo tile: navy into the electric blue, lit from the top edge like the glass K. */
+.brand-mark {
+  background: linear-gradient(160deg, #1a1c5a 0%, #4133b5 62%, #5545f0 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 6px 18px -8px var(--accent-glow);
+}
+.brand-logo {
+  box-shadow: 0 8px 24px -10px var(--accent-glow);
+}
+.brand-text {
+  background-image: var(--brand-text);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Semantic HTTP method pills */
+.method-get {
+  background: color-mix(in srgb, #3b82f6 15%, transparent);
+  color: #2563eb;
+}
+:root[data-theme="dark"] .method-get { color: #60a5fa; }
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .method-get { color: #60a5fa; }
+}
+.method-post {
+  background: color-mix(in srgb, var(--good) 15%, transparent);
+  color: var(--good);
+}
+.method-put {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--serious);
+}
+.method-delete {
+  background: color-mix(in srgb, var(--critical) 16%, transparent);
+  color: var(--critical);
+}
+
+.hero-banner {
+  background: var(--hero-bg);
+}
+
+.app-card {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 180ms ease,
+              border-color 180ms ease;
+}
+.app-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-hover);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+}
+
+@layer components {
+  /* A pane of glass: translucent fill, a faint sheen from the top and a lit top edge (in --shadow). */
+  .card {
+    @apply rounded-2xl border border-line bg-surface shadow-card;
+    background-image: linear-gradient(180deg, var(--sheen), transparent 7rem);
+  }
+  /* Panels that float over other content (drawer, menus, toasts, modals): more opaque and blurred,
+     so what is underneath never fights the text. Only these blur; cards sit on the smooth aurora,
+     where a blur would cost paint time and change nothing. */
+  .glass-pop {
+    background-color: var(--surface-pop);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    backdrop-filter: blur(24px) saturate(160%);
+  }
+  .glass-pop .input {
+    background-color: var(--field-pop);
+  }
+  .label {
+    @apply text-xs font-medium text-ink-2;
+  }
+  .input {
+    @apply h-9 rounded-xl border border-line bg-[var(--field)] px-3 text-sm text-ink outline-none transition focus:border-accent focus:ring-4 focus:ring-accent-soft;
+  }
+  .btn {
+    @apply inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-line bg-[var(--control)] px-3.5 text-sm font-medium text-ink transition hover:bg-[var(--control-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-sm {
+    @apply inline-flex h-8 items-center justify-center gap-1.5 rounded-xl border border-line bg-[var(--control)] px-3 text-xs font-medium text-ink transition hover:bg-[var(--control-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  /* The primary action is cut from the logo's blue: a lit top edge and a soft glow under it. */
+  .btn-primary {
+    @apply inline-flex h-9 items-center justify-center gap-2 rounded-xl border px-3.5 text-sm font-medium text-white transition hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50;
+    border-color: rgba(255, 255, 255, 0.16);
+    background-image: linear-gradient(180deg, #6a5bff, #4b3be0);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 8px 22px -10px var(--accent-glow);
+  }
+  .btn-danger {
+    @apply inline-flex h-9 items-center justify-center gap-2 rounded-xl border px-3.5 text-sm font-medium text-white transition hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-critical disabled:cursor-not-allowed disabled:opacity-50;
+    border-color: rgba(255, 255, 255, 0.18);
+    background-image: linear-gradient(180deg, #e11d48, #be123c);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 8px 22px -10px rgba(225, 29, 72, 0.6);
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-1 text-xs font-medium text-ink;
+  }
+  .tag {
+    @apply inline-flex items-center rounded-lg bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-ink-2;
+  }
+  .segmented {
+    @apply inline-flex rounded-xl border border-line bg-surface-2 p-0.5;
+  }
+  .segmented > button {
+    @apply grid h-7 min-w-7 place-items-center rounded-lg px-2.5 text-xs font-medium text-ink-2 transition hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent;
+  }
+  .segmented > button[aria-pressed="true"] {
+    @apply bg-[var(--pressed)] text-ink shadow-sm;
+  }
+  /* Section tabs under the top bar. The current one is underlined in the logo's blue-to-cyan glint. */
+  .tab {
+    @apply relative inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-3 text-sm font-medium text-ink-2 transition hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent;
+  }
+  .tab[aria-current="page"] {
+    @apply text-ink;
+  }
+  .tab[aria-current="page"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0.75rem;
+    bottom: 0;
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    box-shadow: 0 0 12px var(--accent-glow);
+  }
+  .tab-count {
+    @apply rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-ink-2;
+  }
+  .tab[aria-current="page"] .tab-count {
+    @apply bg-accent-soft text-accent-ink;
+  }
+  /* Exploits that got through stay red even on the current tab. */
+  .tab .tab-count.tab-count-alert {
+    @apply bg-critical/15 text-critical;
+  }
+  /* Rows that scroll sideways on small screens (the tabs) without showing a scrollbar. */
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  /* The last tab fades out at the edge, which says the row scrolls when it does not all fit. */
+  .tabs-fade {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
+  }
+  .side-item {
+    @apply flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm text-ink-2 transition hover:bg-surface-2 hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent;
+  }
+  .side-item.active {
+    @apply bg-accent-soft font-medium text-accent-ink;
+    box-shadow: inset 0 0 0 1px var(--accent-ring);
+  }
+  .tooltip {
+    @apply glass-pop pointer-events-none absolute top-1 z-10 min-w-[12rem] -translate-x-1/2 rounded-xl border border-line px-3 py-2.5 text-xs shadow-pop;
+  }
+  .step {
+    @apply rounded-xl border border-line bg-surface-2 p-3;
+  }
+  .skeleton {
+    @apply animate-pulse rounded-lg bg-surface-3;
+  }
+}
+
+.live-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--good);
+}
+.live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: var(--good);
+  animation: live-ping 2s ease-out infinite;
+}
+@keyframes live-ping {
+  from { transform: scale(1); opacity: 0.6; }
+  to { transform: scale(2.6); opacity: 0; }
+}
+.live-dot.waiting,
+.live-dot.waiting::after {
+  background: var(--muted);
+  animation: none;
+}
+.live-dot.lost,
+.live-dot.lost::after {
+  background: var(--warning);
+  animation: none;
+}
+
+.feed-enter-active {
+  animation: feed-in 1.8s ease-out;
+}
+@keyframes feed-in {
+  from { background-color: var(--accent-soft); opacity: 0; }
+  12% { opacity: 1; }
+  to { background-color: transparent; }
+}
+.toast-enter-active,
+.toast-leave-active {
+  transition: transform 200ms ease, opacity 200ms ease;
+}
+.toast-enter-from,
+.toast-leave-to {
+  transform: translateY(8px);
+  opacity: 0;
+}
+
+.drawer-enter-active,
+.drawer-leave-active {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+}
+.drawer-enter-from,
+.drawer-leave-to {
+  transform: translateX(32px);
+  opacity: 0;
+}
+.sheet-enter-active,
+.sheet-leave-active {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+.sheet-enter-from,
+.sheet-leave-to {
+  transform: translateY(10px);
+  opacity: 0;
+}
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 220ms ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot::after { animation: none; }
+  .app-card { transition: none; }
+  .app-card:hover { transform: none; }
+  .drawer-enter-active, .drawer-leave-active, .fade-enter-active, .fade-leave-active { transition: none; }
+  .sheet-enter-active, .sheet-leave-active { transition: none; }
+  .toast-enter-active, .toast-leave-active { transition: none; }
+  .feed-enter-active { animation: none; }
+}
+
+/* Without blur support the floating panels get a solid fill, so text never sits on busy content. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-pop { background-color: var(--page); }
+}

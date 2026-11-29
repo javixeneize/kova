@@ -1,0 +1,1214 @@
+"""SQLite storage. Each finding is kept once per fingerprint; every report of it is also stored as
+an event, which feeds the counts and the activity chart.
+
+A fingerprint is the service, rule, kind, input, sink, file and function: not the line, so code
+that moves keeps its finding, with its history and its status.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Dict, Iterator, List, Optional, Sequence
+from urllib.parse import unquote
+
+SEVERITIES = ("critical", "high", "medium", "low")
+KINDS = ("exploit", "vulnerable")
+STATUSES = ("open", "fixed", "false_positive", "accepted")
+
+try:
+    # A finding is as serious as its rule says, attack seen or not. The agent's rules are the one
+    # list of them (both packages ship together); agents from before sent the verdict's severity.
+    from iast_agent.rules import RULES as _AGENT_RULES
+
+    _RULE_SEVERITY = {name: rule.severity for name, rule in _AGENT_RULES.items()}
+except ImportError:  # the collector installed on its own: keep what agents send
+    _RULE_SEVERITY = {}
+try:
+    # Version 7 reads stored file paths again with the agent's own rule.
+    from iast_agent.detection import path as _path_rule
+except ImportError:  # the collector installed on its own: stored findings stay as they were
+    _path_rule = None
+_TRIAGED = ("false_positive", "accepted")  # decisions that carry over to the same finding
+# PRAGMA user_version:
+#   2 -> fingerprints leave the line out (scheme 2)
+#   3 -> adds triage notes / audit log table
+#   4 -> adds discovered HTTP routes table for endpoint mapping
+#   5 -> counts the requests each discovered route served (routes.hits, routes.last_hit)
+#   6 -> a finding's severity is its rule's, attack seen or not (it used to follow the verdict)
+#   7 -> a whole file path from a request is an attack only when it goes for system files or secrets
+_VERSION = 7
+_SEVERITY_ORDER = "CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END"
+_STATUS_ORDER = "CASE status WHEN 'open' THEN 0 WHEN 'fixed' THEN 1 WHEN 'accepted' THEN 2 ELSE 3 END"
+_FILTERS = ("service", "severity", "rule", "kind", "status")  # columns that can be filtered on
+_EVENT_DAYS = 30  # events older than this are pruned on open and periodically on ingest
+_PRUNE_INTERVAL = 3600  # at most once per hour while running
+_MAX_HITS = 1000  # route counts taken per report; an agent sends at most this many distinct paths
+_FINDING_EVENTS = 20  # latest reports returned with one finding (the attempts of an attack)
+# Reports on code later marked a false positive were never attacks: every event count leaves them out.
+# Fixed or accepted ones still count, since those attacks did happen.
+_REAL_EVENT = "finding_id NOT IN (SELECT id FROM findings WHERE status = 'false_positive')"
+# The other kind of report on the same code reached through the same input: the attack on code that
+# was also reported as vulnerable, or the other way round. For use in a query on `findings`, with
+# the twin as `t`.
+_TWIN = ("t.service IS findings.service AND t.rule IS findings.rule AND t.file IS findings.file "
+         "AND t.function IS findings.function AND t.sink IS findings.sink "
+         "AND t.source_origin IS findings.source_origin AND t.source_name IS findings.source_name")
+# A vulnerability counts once: as its vulnerable-code report, or as its attack when no other request
+# ever reported that code. An attack with a vulnerable twin is that vulnerability's attacks instead.
+_VULN_ROW = f"(kind = 'vulnerable' OR NOT EXISTS (SELECT 1 FROM findings t WHERE t.kind = 'vulnerable' AND {_TWIN}))"
+# The attacks on a vulnerability reported as vulnerable code, unless they were a false positive.
+_TWIN_ATTACK = (f"FROM findings t WHERE findings.kind = 'vulnerable' AND t.kind = 'exploit' "
+                f"AND t.status != 'false_positive' AND {_TWIN}")
+_STATUS_NOTE = re.compile(r"^Status changed to ([a-z ]+?)(?::|$)")  # the audit note set_status writes
+# Activity windows, smallest first: (window, bucket) in seconds.
+_WINDOWS = ((3600, 300), (86400, 3600), (7 * 86400, 6 * 3600))
+_EXPLICIT_WINDOWS = {
+    "1h": (3600, 300),
+    "24h": (86400, 3600),
+    "7d": (7 * 86400, 6 * 3600),
+    "30d": (30 * 86400, 86400),
+}
+_SORT_SQL = {
+    "severity": (_SEVERITY_ORDER, "last_seen DESC"),
+    "occurrences": ("occurrences", "last_seen DESC"),
+    "last_seen": ("last_seen", f"{_SEVERITY_ORDER}"),
+    "first_seen": ("first_seen", f"{_SEVERITY_ORDER}"),
+    "attacks": ("attacks", "last_seen DESC"),  # vulnerabilities only; occurrences for raw findings
+    "rule": ("rule", f"{_SEVERITY_ORDER}"),
+    "service": ("service", f"{_SEVERITY_ORDER}"),
+    "path": ("path", f"{_SEVERITY_ORDER}"),
+    "status": (_STATUS_ORDER, f"{_SEVERITY_ORDER}"),
+}
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS findings (
+    id INTEGER PRIMARY KEY,
+    fingerprint TEXT NOT NULL UNIQUE,
+    scheme INTEGER NOT NULL DEFAULT 2,
+    service TEXT NOT NULL,
+    rule TEXT NOT NULL,
+    cwe TEXT,
+    kind TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    confidence TEXT,
+    message TEXT,
+    sink TEXT,
+    sink_value TEXT,
+    source_origin TEXT,
+    source_name TEXT,
+    source_value TEXT,
+    method TEXT,
+    path TEXT,
+    framework TEXT,
+    file TEXT,
+    line INTEGER,
+    function TEXT,
+    stack TEXT,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'open',
+    occurrences INTEGER NOT NULL DEFAULT 1,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS findings_by_service ON findings (service, status);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    finding_id INTEGER NOT NULL,
+    service TEXT NOT NULL,
+    at REAL NOT NULL,
+    kind TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    blocked INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS events_by_time ON events (at);
+CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY,
+    finding_id INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'note',
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notes_by_finding ON notes (finding_id, id);
+CREATE TABLE IF NOT EXISTS routes (
+    id INTEGER PRIMARY KEY,
+    service TEXT NOT NULL,
+    method TEXT NOT NULL,
+    path TEXT NOT NULL,
+    handler TEXT,
+    file TEXT,
+    line INTEGER NOT NULL DEFAULT 0,
+    framework TEXT,
+    last_seen TEXT NOT NULL,
+    hits INTEGER NOT NULL DEFAULT 0,
+    last_hit TEXT,
+    UNIQUE(service, method, path)
+);
+CREATE INDEX IF NOT EXISTS routes_by_service ON routes (service);
+"""
+
+
+class InvalidFinding(ValueError):
+    pass
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _text(value, limit: int = 2000) -> Optional[str]:
+    if value is None:
+        return None
+    text = value if isinstance(value, str) else str(value)
+    return text[:limit]
+
+
+class Store:
+    def __init__(self, path: str):
+        self.path = path
+        self._write_lock = threading.Lock()
+        self._last_prune = time.time()
+        with self._db() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(_SCHEMA)
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version < 2:
+                _refingerprint(conn)
+            _add_route_hits(conn)
+            if version < 6:
+                _unify_severity(conn)
+            if version < 7:
+                _reclassify_whole_paths(conn)
+            if version < _VERSION:
+                conn.execute(f"PRAGMA user_version = {_VERSION}")
+            conn.execute("DELETE FROM events WHERE at < ?", (time.time() - _EVENT_DAYS * 86400,))
+
+    @contextmanager
+    def _db(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.path, timeout=10)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    @contextmanager
+    def _write_tx(self) -> Iterator[sqlite3.Connection]:
+        """Serialize writers in-process and acquire a SQLite IMMEDIATE lock across processes so
+        concurrent ingest calls never race between SELECT and INSERT."""
+        with self._write_lock:
+            conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+            conn.row_factory = sqlite3.Row
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                yield conn
+                conn.execute("COMMIT")
+            except BaseException:
+                try:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                raise
+            finally:
+                conn.close()
+
+    def _ingest_row(self, conn: sqlite3.Connection, row: dict, now: str, at: float) -> str:
+        existing = conn.execute("SELECT id FROM findings WHERE fingerprint = ?", (row["fingerprint"],)).fetchone()
+        if existing is None:
+            existing = _adopt_legacy(conn, row)
+        twin = _twin_of(conn, row)  # the same code and input, reported the other way
+        if existing is None:
+            # A decision taken on the code holds for its new report too.
+            if twin is not None and twin["status"] in _TRIAGED:
+                row = {**row, "status": twin["status"]}
+            columns = ", ".join(row) + ", first_seen, last_seen"
+            marks = ", ".join("?" for _ in row) + ", ?, ?"
+            cursor = conn.execute(f"INSERT INTO findings ({columns}) VALUES ({marks})", (*row.values(), now, now))
+            finding_id, outcome = cursor.lastrowid, "new"
+        else:
+            # Seen again: keep the latest example, line and blocked state, and reopen if marked fixed.
+            conn.execute(
+                """UPDATE findings SET occurrences = occurrences + 1, last_seen = ?, sink_value = ?,
+                       source_value = ?, method = ?, path = ?, line = ?, stack = ?, scheme = 2,
+                       blocked = ?,
+                       status = CASE status WHEN 'fixed' THEN 'open' ELSE status END
+                   WHERE id = ?""",
+                (now, row["sink_value"], row["source_value"], row["method"], row["path"], row["line"],
+                 row["stack"], row["blocked"], existing["id"]),
+            )
+            finding_id, outcome = existing["id"], "updated"
+        # Reported again, the code is not fixed: neither is its twin.
+        if twin is not None and twin["status"] == "fixed":
+            conn.execute("UPDATE findings SET status = 'open' WHERE id = ?", (twin["id"],))
+        conn.execute(
+            "INSERT INTO events (finding_id, service, at, kind, severity, blocked) VALUES (?, ?, ?, ?, ?, ?)",
+            (finding_id, row["service"], at, row["kind"], row["severity"], row["blocked"]),
+        )
+        return outcome
+
+    def _maybe_prune(self, conn: sqlite3.Connection, now_ts: float) -> None:
+        if now_ts - self._last_prune >= _PRUNE_INTERVAL:
+            conn.execute("DELETE FROM events WHERE at < ?", (now_ts - _EVENT_DAYS * 86400,))
+            self._last_prune = now_ts
+
+    def ingest(self, finding: dict) -> str:
+        """Store a finding sent by an agent. Returns 'new' or 'updated'."""
+        row = _normalise(finding)
+        now = _now()
+        now_ts = time.time()
+        with self._write_tx() as conn:
+            outcome = self._ingest_row(conn, row, now, now_ts)
+            self._maybe_prune(conn, now_ts)
+            return outcome
+
+    def ingest_many(self, findings: Sequence[dict]) -> dict:
+        """Store a batch of findings in a single atomic transaction."""
+        result = {"new": 0, "updated": 0, "rejected": 0}
+        rows: List[dict] = []
+        for item in findings:
+            try:
+                rows.append(_normalise(item))
+            except InvalidFinding:
+                result["rejected"] += 1
+        if not rows:
+            return result
+        now = _now()
+        now_ts = time.time()
+        with self._write_tx() as conn:
+            for row in rows:
+                result[self._ingest_row(conn, row, now, now_ts)] += 1
+            self._maybe_prune(conn, now_ts)
+        return result
+
+    def last_event(self) -> int:
+        """The id of the latest report from an agent, 0 if there is none."""
+        with self._db() as conn:
+            return conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+
+    def events(self, after: int = 0, service: str = "", limit: int = 50, ascending: bool = False,
+               since: float = 0.0) -> List[dict]:
+        """Reports from agents, newest first by default (or oldest first with `ascending=True`,
+        so SSE streams drain bursts without skipping events). Optional `since` filters by epoch time."""
+        query = ("SELECT e.id, e.finding_id, e.service, e.at, e.kind, e.severity, e.blocked, f.rule, f.method,"
+                 " f.path, f.source_origin, f.source_name FROM events e JOIN findings f ON f.id = e.finding_id"
+                 " WHERE e.id > ?")
+        args: list = [after]
+        if service:
+            query += " AND e.service = ?"
+            args.append(service)
+        if since and since > 0:
+            query += " AND e.at >= ?"
+            args.append(float(since))
+        order = "ASC" if ascending else "DESC"
+        query += f" ORDER BY e.id {order} LIMIT ?"
+        args.append(max(1, min(limit, 500)))
+        with self._db() as conn:
+            rows = conn.execute(query, args).fetchall()
+        return [{
+            "id": r["id"], "finding_id": r["finding_id"], "service": r["service"],
+            "at": datetime.fromtimestamp(r["at"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "kind": r["kind"], "severity": r["severity"], "blocked": bool(r["blocked"]), "rule": r["rule"],
+            "method": r["method"], "path": r["path"],
+            "source": {"origin": r["source_origin"], "name": r["source_name"]},
+        } for r in rows]
+
+    def list(self, filters: dict, q: str = "", limit: int = 500, sort: str = "severity",
+             order: str = "", vulnerabilities: bool = False, services: Sequence[str] = ()) -> List[dict]:
+        """Findings that match. With `vulnerabilities`, one row per vulnerability: an attack on code
+        also reported as vulnerable folds into that report, as its `attacks` (attempts),
+        `attacks_blocked` and `attack_id`, and its dates widen the row's. `services` keeps the
+        findings of those apps only."""
+        where, params = [], []
+        for column in _FILTERS:
+            value = filters.get(column)
+            if value:
+                where.append(f"{column} = ?")
+                params.append(value)
+        if services:
+            where.append(f"service IN ({', '.join('?' for _ in services)})")
+            params += list(services)
+        if q:
+            pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            where.append("(file LIKE ? ESCAPE '\\' OR sink LIKE ? ESCAPE '\\' OR sink_value LIKE ? ESCAPE '\\'"
+                         " OR source_name LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\'"
+                         " OR message LIKE ? ESCAPE '\\' OR rule LIKE ? ESCAPE '\\')")
+            params += [pattern] * 7
+        columns = "findings.*, (SELECT COUNT(*) FROM notes WHERE notes.finding_id = findings.id) AS notes_count"
+        if vulnerabilities:
+            where.append(_VULN_ROW)
+            columns += (
+                f", CASE WHEN kind = 'exploit' THEN occurrences "
+                f"ELSE COALESCE((SELECT t.occurrences {_TWIN_ATTACK}), 0) END AS attacks"
+                f", CASE WHEN kind = 'exploit' THEN blocked ELSE (SELECT t.blocked {_TWIN_ATTACK}) END AS attacks_blocked"
+                f", CASE WHEN kind = 'exploit' THEN id ELSE (SELECT t.id {_TWIN_ATTACK}) END AS attack_id"
+                f", MAX(last_seen, COALESCE((SELECT t.last_seen {_TWIN_ATTACK}), '')) AS seen_last"
+                f", MIN(first_seen, COALESCE((SELECT t.first_seen {_TWIN_ATTACK}), first_seen)) AS seen_first"
+            )
+        sql = f"SELECT {columns} FROM findings"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sort_key = sort if sort in _SORT_SQL else "severity"
+        primary, secondary = _SORT_SQL[sort_key]
+        if vulnerabilities:  # by the dates the row shows, which take in its attacks
+            primary = {"last_seen": "seen_last", "first_seen": "seen_first"}.get(sort_key, primary)
+        elif sort_key == "attacks":
+            primary = "occurrences"
+        default_dir = "DESC" if sort_key in ("occurrences", "attacks", "last_seen", "first_seen") else "ASC"
+        direction = "DESC" if order.lower() == "desc" else ("ASC" if order.lower() == "asc" else default_dir)
+        sql += f" ORDER BY {primary} {direction}, {secondary} LIMIT ?"
+        params.append(max(1, min(int(limit), 2000)))
+        with self._db() as conn:
+            rows = [_public(r) for r in conn.execute(sql, params)]
+        if vulnerabilities:
+            for row in rows:
+                row["last_seen"] = row.pop("seen_last") or row["last_seen"]
+                row["first_seen"] = row.pop("seen_first") or row["first_seen"]
+                row["attacks"] = int(row["attacks"] or 0)
+                row["attacks_blocked"] = None if row["attacks_blocked"] is None else bool(row["attacks_blocked"])
+        return rows
+
+    def get(self, finding_id: int) -> Optional[dict]:
+        with self._db() as conn:
+            row = conn.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone()
+            if not row:
+                return None
+            notes = [dict(n) for n in conn.execute(
+                "SELECT id, finding_id, kind, text, created_at FROM notes WHERE finding_id = ? ORDER BY id DESC",
+                (finding_id,),
+            ).fetchall()]
+            # The latest reports of this finding: for an attack, the attempts and whether each was blocked.
+            events = conn.execute(
+                "SELECT at, blocked FROM events WHERE finding_id = ? ORDER BY at DESC, id DESC LIMIT ?",
+                (finding_id, _FINDING_EVENTS),
+            ).fetchall()
+            # The same code seen the other way: the attacks on a vulnerable spot, or the vulnerability
+            # behind an attack. Only the verdict differs.
+            related = conn.execute(
+                "SELECT id, kind, severity, status, blocked, occurrences, last_seen, source_origin, source_name "
+                "FROM findings WHERE service = ? AND rule = ? AND file IS ? AND function IS ? AND sink IS ? "
+                "AND kind != ? ORDER BY last_seen DESC LIMIT 10",
+                (row["service"], row["rule"], row["file"], row["function"], row["sink"], row["kind"]),
+            ).fetchall()
+        item = _public(row)
+        item["notes"] = notes
+        item["notes_count"] = len(notes)
+        item["events"] = [{"at": _iso(e["at"]), "blocked": bool(e["blocked"])} for e in events]
+        item["related"] = [dict(r, blocked=bool(r["blocked"])) for r in related]
+        return item
+
+    def set_status(self, finding_id: int, status: str, note: str = "") -> Optional[dict]:
+        if status not in STATUSES:
+            raise InvalidFinding(f"status must be one of {', '.join(STATUSES)}")
+        clean_note = _text(note, 1000).strip() if isinstance(note, str) else ""
+        with self._write_tx() as conn:
+            existing = conn.execute("SELECT status FROM findings WHERE id = ?", (finding_id,)).fetchone()
+            if existing is None:
+                return None
+            conn.execute("UPDATE findings SET status = ? WHERE id = ?", (status, finding_id))
+            label = status.replace("_", " ")
+            entry = f"Status changed to {label}" + (f": {clean_note}" if clean_note else "")
+            if existing["status"] != status or clean_note:
+                conn.execute(
+                    "INSERT INTO notes (finding_id, kind, text, created_at) VALUES (?, 'status', ?, ?)",
+                    (finding_id, entry, _now()),
+                )
+            _share_status(conn, finding_id, status, entry, _now())
+        return self.get(finding_id)
+
+    def bulk_set_status(self, finding_ids: Sequence[int], status: str, note: str = "") -> int:
+        if status not in STATUSES:
+            raise InvalidFinding(f"status must be one of {', '.join(STATUSES)}")
+        ids = []
+        for raw in finding_ids:
+            try:
+                ids.append(int(raw))
+            except (TypeError, ValueError):
+                continue
+        ids = list(dict.fromkeys(ids))[:500]
+        if not ids:
+            return 0
+        clean_note = _text(note, 1000).strip() if isinstance(note, str) else ""
+        label = status.replace("_", " ")
+        entry = f"Status changed to {label}" + (f": {clean_note}" if clean_note else "")
+        now = _now()
+        updated = 0
+        with self._write_tx() as conn:
+            for fid in ids:
+                existing = conn.execute("SELECT status FROM findings WHERE id = ?", (fid,)).fetchone()
+                if existing is None:
+                    continue
+                conn.execute("UPDATE findings SET status = ? WHERE id = ?", (status, fid))
+                if existing["status"] != status or clean_note:
+                    conn.execute(
+                        "INSERT INTO notes (finding_id, kind, text, created_at) VALUES (?, 'status', ?, ?)",
+                        (fid, entry, now),
+                    )
+                _share_status(conn, fid, status, entry, now)
+                updated += 1
+        return updated
+
+    def add_note(self, finding_id: int, text: str) -> Optional[dict]:
+        clean = (_text(text, 1000) or "").strip()
+        if not clean:
+            raise InvalidFinding("note text is required")
+        now = _now()
+        with self._write_tx() as conn:
+            if conn.execute("SELECT 1 FROM findings WHERE id = ?", (finding_id,)).fetchone() is None:
+                return None
+            cursor = conn.execute(
+                "INSERT INTO notes (finding_id, kind, text, created_at) VALUES (?, 'note', ?, ?)",
+                (finding_id, clean, now),
+            )
+            return {"id": cursor.lastrowid, "finding_id": finding_id, "kind": "note", "text": clean, "created_at": now}
+
+    def delete_note(self, finding_id: int, note_id: int) -> bool:
+        with self._write_tx() as conn:
+            cur = conn.execute("DELETE FROM notes WHERE id = ? AND finding_id = ?", (note_id, finding_id))
+            return cur.rowcount > 0
+
+    def delete_service(self, service: str) -> dict:
+        if not service or not service.strip():
+            raise InvalidFinding("service name is required")
+        with self._write_tx() as conn:
+            conn.execute("DELETE FROM notes WHERE finding_id IN (SELECT id FROM findings WHERE service = ?)", (service,))
+            events_removed = conn.execute("DELETE FROM events WHERE service = ?", (service,)).rowcount
+            findings_removed = conn.execute("DELETE FROM findings WHERE service = ?", (service,)).rowcount
+            routes_removed = conn.execute("DELETE FROM routes WHERE service = ?", (service,)).rowcount
+        return {"service": service, "findings_deleted": findings_removed, "events_deleted": events_removed,
+                "routes_deleted": routes_removed}
+
+    def ingest_routes(self, service: str, framework: str, items: Sequence[dict]) -> int:
+        """Upsert the HTTP routes an app exposes (from Flask/Django/Starlette discovery)."""
+        svc = (_text(service, 120) or "").strip()
+        if not svc:
+            raise InvalidFinding("service is required")
+        fw = _text(framework, 30) or ""
+        now = _now()
+        clean = []
+        for raw in items[:500]:
+            if not isinstance(raw, dict):
+                continue
+            path = (_text(raw.get("path"), 500) or "").strip()
+            method = (_text(raw.get("method"), 12) or "GET").strip().upper()
+            if not path:
+                continue
+            try:
+                line = max(0, int(raw.get("line") or 0))
+            except (TypeError, ValueError):
+                line = 0
+            clean.append((svc, method, path, _text(raw.get("handler"), 200) or "",
+                          _text(raw.get("file"), 500) or "", line, fw, now))
+        if not clean:
+            return 0
+        with self._write_tx() as conn:
+            conn.executemany(
+                """INSERT INTO routes (service, method, path, handler, file, line, framework, last_seen)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(service, method, path) DO UPDATE SET
+                       handler = CASE WHEN excluded.handler != '' THEN excluded.handler ELSE routes.handler END,
+                       file = CASE WHEN excluded.file != '' THEN excluded.file ELSE routes.file END,
+                       line = CASE WHEN excluded.line > 0 THEN excluded.line ELSE routes.line END,
+                       framework = CASE WHEN excluded.framework != '' THEN excluded.framework ELSE routes.framework END,
+                       last_seen = excluded.last_seen""",
+                clean,
+            )
+        return len(clean)
+
+    def ingest_hits(self, service: str, items: Sequence[dict]) -> int:
+        """Add the requests an app's routes served, as counted by its agent, so the map can tell the
+        endpoints a request has run from the ones none has reached. A count names the route's
+        template or a raw path, which is matched to a discovered route the way finding paths are;
+        a path that matches no discovered route (a 404, a scanner) is dropped. Returns how many
+        routes ran for the first time."""
+        svc = (_text(service, 120) or "").strip()
+        if not svc:
+            raise InvalidFinding("service is required")
+        counts = []
+        for raw in items[:_MAX_HITS]:
+            if not isinstance(raw, dict):
+                continue
+            path = (_text(raw.get("path"), 500) or "").strip()
+            method = (_text(raw.get("method"), 12) or "GET").strip().upper()
+            try:
+                count = int(raw.get("count") or 0)
+            except (TypeError, ValueError):
+                continue
+            if path and count > 0:
+                counts.append((method, path, min(count, 1_000_000_000)))
+        if not counts:
+            return 0
+        now = _now()
+        with self._write_tx() as conn:
+            rows = conn.execute("SELECT id, method, path, hits FROM routes WHERE service = ?", (svc,)).fetchall()
+            if not rows:
+                return 0
+            exact = {(r["method"], r["path"]): r["id"] for r in rows}
+            matchers = [(r["method"], r["id"], _compile_route_pattern(r["path"])) for r in rows]
+            never_hit = {r["id"] for r in rows if not r["hits"]}
+            added: Dict[int, int] = {}
+            for method, path, count in counts:
+                route_id = _route_for(method, path, exact, matchers)
+                if route_id is not None:
+                    added[route_id] = added.get(route_id, 0) + count
+            conn.executemany(
+                "UPDATE routes SET hits = hits + ?, last_hit = ? WHERE id = ?",
+                [(count, now, route_id) for route_id, count in added.items()],
+            )
+        return len(never_hit & added.keys())
+
+    def app_map(self, service: str) -> dict:
+        """Build an endpoint + sink attack-surface map for one app by merging discovered routes
+        with observed findings."""
+        sev_rank = {s: i for i, s in enumerate(SEVERITIES)}
+        with self._db() as conn:
+            route_rows = conn.execute(
+                "SELECT method, path, handler, file, line, framework, hits, last_hit FROM routes "
+                "WHERE service = ? ORDER BY path, method",
+                (service,),
+            ).fetchall()
+            finding_rows = conn.execute(
+                f"SELECT id, rule, kind, severity, status, blocked, sink, source_origin, source_name, source_value, "
+                f"method, path, file, line, function, framework, occurrences, message, last_seen "
+                f"FROM findings WHERE service = ? ORDER BY {_SEVERITY_ORDER}, path, method",
+                (service,),
+            ).fetchall()
+
+        framework = ""
+        endpoints: Dict[tuple, dict] = {}
+        route_matchers = []
+        for r in route_rows:
+            framework = framework or (r["framework"] or "")
+            key = ((r["method"] or "GET").upper(), r["path"] or "/")
+            endpoints[key] = {
+                "method": key[0], "path": key[1], "search_path": _route_search_path(key[1]),
+                "handler": r["handler"] or "", "file": r["file"] or "", "line": int(r["line"] or 0),
+                "discovered": True, "hits": int(r["hits"] or 0), "last_hit": r["last_hit"],
+                "open": 0, "total": 0, "exploits": 0, "blocked": 0, "worst": None,
+                "sources": [], "_source_keys": set(), "sinks": [], "_sink_keys": set(),
+                "rules": [], "_rule_keys": set(), "findings": [],
+            }
+            pattern = _compile_route_pattern(key[1])
+            if pattern is not None:
+                route_matchers.append((key[0], key[1], pattern))
+
+        sinks_map: Dict[str, dict] = {}
+        edges_map: Dict[tuple, dict] = {}
+
+        def _pick_worst(current: Optional[str], candidate: str) -> str:
+            if current is None:
+                return candidate
+            return candidate if sev_rank.get(candidate, 99) < sev_rank.get(current, 99) else current
+
+        # An attack on code also reported as vulnerable is that vulnerability's attacks, not one more.
+        vulnerable_keys = {_twin_key(f) for f in finding_rows if f["kind"] == "vulnerable"}
+        for f in finding_rows:
+            framework = framework or (f["framework"] or "")
+            method = (f["method"] or "GET").upper()
+            raw_path = f["path"] or "/"
+            path = _normalize_finding_path(
+                method, raw_path, f["source_origin"] or "", f["source_name"] or "", f["source_value"] or "",
+                endpoints, route_matchers,
+            )
+            key = (method, path)
+            ep = endpoints.get(key)
+            if ep is None:
+                ep = {
+                    "method": method, "path": path, "search_path": _route_search_path(path),
+                    "handler": f["function"] or "", "file": f["file"] or "", "line": int(f["line"] or 0),
+                    "discovered": False, "hits": 0, "last_hit": None,
+                    "open": 0, "total": 0, "exploits": 0, "blocked": 0, "worst": None,
+                    "sources": [], "_source_keys": set(), "sinks": [], "_sink_keys": set(),
+                    "rules": [], "_rule_keys": set(), "findings": [],
+                }
+                endpoints[key] = ep
+            else:
+                if not ep["handler"] and f["function"]:
+                    ep["handler"] = f["function"]
+                if not ep["file"] and f["file"]:
+                    ep["file"] = f["file"]
+                if not ep["line"] and f["line"]:
+                    ep["line"] = int(f["line"])
+
+            # Every report came with a request that ran the endpoint.
+            ep["_last_report"] = max(ep.get("_last_report") or "", f["last_seen"] or "")
+            is_open = f["status"] == "open"
+            is_vulnerability = f["kind"] == "vulnerable" or _twin_key(f) not in vulnerable_keys
+            ep["total"] += int(is_vulnerability)
+            if f["kind"] == "exploit" and f["status"] != "false_positive":  # attacked: what happened
+                ep["exploits"] += 1
+            if is_open:
+                if is_vulnerability:
+                    ep["open"] += 1
+                    ep["worst"] = _pick_worst(ep["worst"], f["severity"])
+                if f["blocked"]:
+                    ep["blocked"] += 1
+
+            src_origin, src_name = f["source_origin"] or "", f["source_name"] or ""
+            if src_origin and (src_origin, src_name) not in ep["_source_keys"]:
+                ep["_source_keys"].add((src_origin, src_name))
+                ep["sources"].append({"origin": src_origin, "name": src_name})
+            if f["rule"] and f["rule"] not in ep["_rule_keys"]:
+                ep["_rule_keys"].add(f["rule"])
+                ep["rules"].append(f["rule"])
+
+            sink_name = f["sink"] or f["rule"] or "sink"
+            if sink_name not in ep["_sink_keys"]:
+                ep["_sink_keys"].add(sink_name)
+                ep["sinks"].append(sink_name)
+
+            ep["findings"].append({
+                "id": f["id"], "rule": f["rule"], "kind": f["kind"], "severity": f["severity"],
+                "status": f["status"], "blocked": bool(f["blocked"]), "sink": sink_name,
+                "source_origin": src_origin, "source_name": src_name,
+                "file": f["file"] or "", "line": int(f["line"] or 0),
+                "occurrences": int(f["occurrences"] or 1), "message": f["message"] or "",
+            })
+
+            sk = sinks_map.get(sink_name)
+            if sk is None:
+                sk = {
+                    "name": sink_name, "category": _sink_category(sink_name, f["rule"]),
+                    "open": 0, "total": 0, "exploits": 0, "worst": None, "rules": [], "_rules": set(),
+                }
+                sinks_map[sink_name] = sk
+            sk["total"] += int(is_vulnerability)
+            if f["kind"] == "exploit" and f["status"] != "false_positive":
+                sk["exploits"] += 1
+            if is_open and is_vulnerability:
+                sk["open"] += 1
+                sk["worst"] = _pick_worst(sk["worst"], f["severity"])
+            if f["rule"] and f["rule"] not in sk["_rules"]:
+                sk["_rules"].add(f["rule"])
+                sk["rules"].append(f["rule"])
+
+            ekey = (method, path, sink_name, f["rule"])
+            existing_edge = edges_map.get(ekey)
+            cand_rank = (0 if is_open else 1, 0 if f["kind"] == "exploit" else 1, sev_rank.get(f["severity"], 99))
+            if existing_edge is None or cand_rank < existing_edge["_rank"]:
+                edges_map[ekey] = {
+                    "method": method, "path": path, "sink": sink_name, "rule": f["rule"],
+                    "severity": f["severity"], "kind": f["kind"], "status": f["status"],
+                    "blocked": bool(f["blocked"]), "source_origin": src_origin, "source_name": src_name,
+                    "finding_id": f["id"], "occurrences": int(f["occurrences"] or 1), "_rank": cand_rank,
+                }
+
+        ep_list = []
+        for ep in endpoints.values():
+            ep.pop("_source_keys", None)
+            ep.pop("_sink_keys", None)
+            ep.pop("_rule_keys", None)
+            # A finding means a request ran the endpoint, even before the agent counted requests.
+            ep["executed"] = ep["hits"] > 0 or bool(ep["findings"])
+            # When a request last ran it: its last counted request or its last report, the later one.
+            ep["last_exercised"] = max(filter(None, (ep["last_hit"], ep.pop("_last_report", None))), default=None)
+            ep["findings"].sort(key=lambda item: (
+                0 if item["status"] == "open" else 1,
+                0 if item["kind"] == "exploit" else 1,
+                sev_rank.get(item["severity"], 99),
+                -item["occurrences"],
+            ))
+            ep_list.append(ep)
+        ep_list.sort(key=lambda e: (sev_rank.get(e["worst"], 99), -e["open"], e["path"], e["method"]))
+
+        sink_list = []
+        for sk in sinks_map.values():
+            sk.pop("_rules", None)
+            sink_list.append(sk)
+        sink_list.sort(key=lambda s: (sev_rank.get(s["worst"], 99), -s["open"], s["name"]))
+
+        edge_list = []
+        for ed in edges_map.values():
+            ed.pop("_rank", None)
+            edge_list.append(ed)
+        edge_list.sort(key=lambda e: (0 if e["status"] == "open" else 1, sev_rank.get(e["severity"], 99), e["path"]))
+
+        clean_eps = sum(1 for e in ep_list if e["open"] == 0)
+        exploited_eps = sum(1 for e in ep_list if e["exploits"] > 0)
+        vuln_eps = sum(1 for e in ep_list if e["open"] > 0)
+        executed_eps = sum(1 for e in ep_list if e["executed"])
+        return {
+            "service": service,
+            "framework": framework,
+            "stats": {
+                "endpoints": len(ep_list),
+                "vulnerable": vuln_eps,
+                "exploited": exploited_eps,
+                "clean": clean_eps,
+                "sinks": len(sink_list),
+                "executed": executed_eps,
+                "not_executed": len(ep_list) - executed_eps,
+            },
+            "endpoints": ep_list,
+            "sinks": sink_list,
+            "edges": edge_list,
+        }
+
+    def summary(self, service: str = "") -> dict:
+        scope, params = ("WHERE service = ?", [service]) if service else ("", [])
+        joiner = " AND" if scope else " WHERE"
+        open_scope = f"{scope}{joiner} status = 'open'"
+        open_vulns = f"{open_scope} AND {_VULN_ROW}"  # each vulnerability once, its attacks folded in
+        with self._db() as conn:
+            open_by_severity = dict.fromkeys(SEVERITIES, 0)
+            for r in conn.execute(f"SELECT severity, COUNT(*) n FROM findings {open_vulns} GROUP BY severity", params):
+                open_by_severity[r["severity"]] = r["n"]
+            by_status = dict.fromkeys(STATUSES, 0)
+            for r in conn.execute(f"SELECT status, COUNT(*) n FROM findings {scope}{joiner} {_VULN_ROW} GROUP BY status",
+                                  params):
+                by_status[r["status"]] = r["n"]
+            blocked = conn.execute(f"SELECT COUNT(*) FROM events {scope}{joiner} blocked = 1 AND {_REAL_EVENT}",
+                                   params).fetchone()[0]
+            if not blocked:  # findings stored before events existed
+                blocked = conn.execute(f"SELECT COALESCE(SUM(occurrences), 0) FROM findings {scope}{joiner} blocked = 1 "
+                                       "AND status != 'false_positive'", params).fetchone()[0]
+            # Attack vectors: the distinct attacks behind the attempts counted, whatever became of the code.
+            exploits = conn.execute(
+                f"SELECT COUNT(DISTINCT finding_id) FROM events {scope}{joiner} kind = 'exploit' AND {_REAL_EVENT}",
+                params).fetchone()[0]
+            # Attack attempts (exploit reports), blocked or not; `blocked` counts the stopped ones.
+            attacks = conn.execute(f"SELECT COUNT(*) FROM events {scope}{joiner} kind = 'exploit' AND {_REAL_EVENT}",
+                                   params).fetchone()[0]
+            by_rule = [dict(r) for r in conn.execute(
+                f"SELECT rule, COUNT(*) AS open FROM findings {open_vulns} GROUP BY rule ORDER BY open DESC, rule",
+                params)]
+            by_rule_severity: dict[str, dict[str, int]] = {}
+            for r in conn.execute(
+                f"SELECT rule, severity, COUNT(*) AS n FROM findings {open_vulns} GROUP BY rule, severity",
+                params,
+            ):
+                bucket = by_rule_severity.setdefault(r["rule"], dict.fromkeys(SEVERITIES, 0))
+                if r["severity"] in bucket:
+                    bucket[r["severity"]] = int(r["n"])
+            top_paths = [dict(r) for r in conn.execute(
+                f"SELECT method, path, SUM({_VULN_ROW}) AS open, SUM(kind = 'exploit') AS exploits FROM findings {open_scope} "
+                "GROUP BY method, path ORDER BY open DESC, path LIMIT 5", params)]
+            blocked_by_service = {
+                r["service"]: r["n"]
+                for r in conn.execute(f"SELECT service, COUNT(*) AS n FROM events WHERE blocked = 1 AND {_REAL_EVENT} "
+                                      "GROUP BY service")
+            }
+            vectors_by_service = {
+                r["service"]: r["n"]
+                for r in conn.execute(f"SELECT service, COUNT(DISTINCT finding_id) AS n FROM events "
+                                      f"WHERE kind = 'exploit' AND {_REAL_EVENT} GROUP BY service")
+            }
+            attacks_by_service = {
+                r["service"]: r["n"]
+                for r in conn.execute(f"SELECT service, COUNT(*) AS n FROM events WHERE kind = 'exploit' AND {_REAL_EVENT} "
+                                      "GROUP BY service")
+            }
+            top_rule_by_service = {}
+            for r in conn.execute(
+                f"SELECT service, rule, COUNT(*) AS n FROM findings WHERE status = 'open' AND {_VULN_ROW} "
+                "GROUP BY service, rule ORDER BY service, n DESC, rule"
+            ):
+                top_rule_by_service.setdefault(r["service"], r["rule"])
+            services = []
+            for r in conn.execute(
+                    f"SELECT service, SUM(status = 'open' AND {_VULN_ROW}) AS open, SUM({_VULN_ROW}) AS total, "
+                    f"MAX(last_seen) AS last_seen, "
+                    f"MIN(CASE WHEN status = 'open' AND {_VULN_ROW} THEN {_SEVERITY_ORDER} END) AS worst, "
+                    f"SUM(status = 'open' AND severity = 'critical' AND {_VULN_ROW}) AS critical, "
+                    f"SUM(status = 'open' AND severity = 'high' AND {_VULN_ROW}) AS high, "
+                    f"SUM(status = 'open' AND severity = 'medium' AND {_VULN_ROW}) AS medium, "
+                    f"SUM(status = 'open' AND severity = 'low' AND {_VULN_ROW}) AS low, "
+                    "SUM(status = 'open' AND kind = 'exploit') AS exploits, "
+                    "SUM(status = 'open' AND kind = 'exploit' AND blocked = 0) AS allowed_exploits, "
+                    "MAX(framework) AS framework "
+                    "FROM findings GROUP BY service ORDER BY service"):
+                item = dict(r)
+                item["worst"] = SEVERITIES[item["worst"]] if item["worst"] is not None else None
+                for k in ("open", "total", "critical", "high", "medium", "low", "exploits", "allowed_exploits"):
+                    item[k] = int(item[k] or 0)
+                item["blocked"] = int(blocked_by_service.get(item["service"], 0))
+                item["attacks"] = int(attacks_by_service.get(item["service"], 0))
+                item["exploits"] = int(vectors_by_service.get(item["service"], 0))
+                item["top_rule"] = top_rule_by_service.get(item["service"])
+                services.append(item)
+            seen_services = {item["service"] for item in services}
+            for r in conn.execute(
+                "SELECT service, MAX(last_seen) AS last_seen, MAX(framework) AS framework "
+                "FROM routes GROUP BY service ORDER BY service"
+            ):
+                if r["service"] not in seen_services:
+                    services.append({
+                        "service": r["service"], "open": 0, "total": 0, "last_seen": r["last_seen"],
+                        "worst": None, "critical": 0, "high": 0, "medium": 0, "low": 0,
+                        "exploits": 0, "allowed_exploits": 0, "blocked": 0, "attacks": 0,
+                        "framework": r["framework"] or "", "top_rule": None,
+                    })
+            services.sort(key=lambda s: s["service"])
+            rules = sorted(r[0] for r in conn.execute("SELECT DISTINCT rule FROM findings"))
+        return {"open": open_by_severity, "status": by_status, "blocked": blocked, "exploits": exploits,
+                "attacks": attacks, "by_rule": by_rule, "by_rule_severity": by_rule_severity,
+                "top_paths": top_paths, "services": services, "rules": rules}
+
+    def backlog(self, service: str = "", now: Optional[float] = None, window_key: str = "30d") -> dict:
+        """Open vulnerabilities by severity at the end of each time bucket: the backlog, which stays
+        level on a day when nothing is found or fixed. A finding counts from its first report until
+        a status change closes it; one that came back after being fixed counts again from its latest
+        report."""
+        now = time.time() if now is None else now
+        window, step = _EXPLICIT_WINDOWS.get(window_key, _EXPLICIT_WINDOWS["30d"])
+        count = window // step
+        end = (int(now) // step + 1) * step
+        start = end - count * step
+        scope, params = (" WHERE service = ?", [service]) if service else ("", [])
+        with self._db() as conn:
+            rows = conn.execute(f"SELECT id, severity, status, first_seen, last_seen FROM findings{scope}", params).fetchall()
+            changes: Dict[int, list] = {}
+            for note in conn.execute("SELECT finding_id, text, created_at FROM notes WHERE kind = 'status' ORDER BY created_at, id"):
+                match = _STATUS_NOTE.match(note["text"] or "")
+                if match:
+                    changes.setdefault(note["finding_id"], []).append((note["created_at"], match.group(1).replace(" ", "_")))
+        buckets = [{"start": start + i * step, **dict.fromkeys(SEVERITIES, 0)} for i in range(count)]
+        edges = [_iso(min(b["start"] + step, now)) for b in buckets]  # each bucket as it stood when it ended
+        for row in rows:
+            timeline = [(row["first_seen"], "open"), *changes.get(row["id"], [])]
+            if row["status"] == "open" and timeline[-1][1] != "open":
+                timeline.append((row["last_seen"], "open"))  # fixed, then reported again
+            severity = row["severity"] if row["severity"] in SEVERITIES else "low"
+            for bucket, edge in zip(buckets, edges):
+                state = None
+                for at, status in timeline:
+                    if at > edge:
+                        break
+                    state = status
+                if state == "open":
+                    bucket[severity] += 1
+        return {"window": window, "step": step, "buckets": buckets}
+
+    def activity(self, service: str = "", now: Optional[float] = None, window_key: str = "auto") -> dict:
+        """Events per time bucket, split into exploits and vulnerable code. Uses the requested
+        window ('1h', '24h', '7d', '30d') or 'auto' (smallest window holding the last week)."""
+        now = time.time() if now is None else now
+        scope, params = (" AND service = ?", [service]) if service else ("", [])
+        with self._db() as conn:
+            if window_key in _EXPLICIT_WINDOWS:
+                window, step = _EXPLICIT_WINDOWS[window_key]
+            else:
+                oldest = conn.execute(f"SELECT MIN(at) FROM events WHERE at >= ? AND {_REAL_EVENT}{scope}",
+                                      [now - _WINDOWS[-1][0], *params]).fetchone()[0]
+                window, step = _WINDOWS[0]
+                if oldest is not None:
+                    for window, step in _WINDOWS:
+                        if now - oldest <= window - step:
+                            break
+            count = window // step
+            end = (int(now) // step + 1) * step  # the bucket that holds `now` ends here
+            start = end - count * step
+            rows = conn.execute(f"SELECT at, kind, blocked FROM events WHERE at >= ? AND {_REAL_EVENT}{scope}",
+                                [start, *params]).fetchall()
+        buckets = [{"start": start + i * step, "exploit": 0, "vulnerable": 0, "blocked": 0} for i in range(count)]
+        for at, kind, blocked in rows:
+            index = int((at - start) // step)
+            if 0 <= index < count:
+                bucket = buckets[index]
+                bucket["exploit" if kind == "exploit" else "vulnerable"] += 1
+                bucket["blocked"] += 1 if blocked else 0
+        return {"window": window, "step": step, "buckets": buckets}
+
+
+def _normalise(finding: dict) -> dict:
+    """Validate what an agent sent and flatten it into a row. Agent data is untrusted input."""
+    if not isinstance(finding, dict):
+        raise InvalidFinding("a finding must be a JSON object")
+    severity, kind = finding.get("severity"), finding.get("kind")
+    rule = _text(finding.get("rule"), 64)
+    if severity not in SEVERITIES or kind not in KINDS or not rule:
+        raise InvalidFinding("rule, kind and severity are required")
+    severity = _RULE_SEVERITY.get(rule, severity)
+    location = finding.get("location") if isinstance(finding.get("location"), dict) else {}
+    source = finding.get("source") if isinstance(finding.get("source"), dict) else {}
+    request = finding.get("request") if isinstance(finding.get("request"), dict) else {}
+    stack = finding.get("stack") if isinstance(finding.get("stack"), list) else []
+    service = _text(finding.get("service"), 120) or "unknown"
+    file = _text(location.get("relative") or location.get("file"), 500) or "?"
+    try:
+        line = int(location.get("line") or 0)
+    except (TypeError, ValueError):
+        line = 0
+    row = {
+        "scheme": 2,
+        "service": service,
+        "rule": rule,
+        "cwe": _text(finding.get("cwe"), 20),
+        "kind": kind,
+        "severity": severity,
+        "confidence": _text(finding.get("confidence"), 20),
+        "message": _text(finding.get("message"), 300),
+        "sink": _text(finding.get("sink"), 120),
+        "sink_value": _text(finding.get("sink_value"), 2000),
+        "source_origin": _text(source.get("origin"), 20),
+        "source_name": _text(source.get("name"), 200),
+        "source_value": _text(source.get("value"), 500),
+        "method": _text(request.get("method"), 10),
+        "path": _text(request.get("path"), 500),
+        "framework": _text(request.get("framework"), 30),
+        "file": file,
+        "line": line,
+        "function": _text(location.get("function"), 200),
+        "stack": json.dumps([_text(s, 500) for s in stack[:20]]),
+        "blocked": 1 if finding.get("blocked") is True else 0,
+    }
+    row["fingerprint"] = _fingerprint(row["service"], row["rule"], row["kind"], row["file"], row["function"],
+                                      row["sink"], row["source_origin"], row["source_name"])
+    return row
+
+
+def _twin_of(conn: sqlite3.Connection, row) -> Optional[sqlite3.Row]:
+    """The other kind of report on the same code and input (see _TWIN), if there is one."""
+    other = "exploit" if row["kind"] == "vulnerable" else "vulnerable"
+    fingerprint = _fingerprint(row["service"], row["rule"], other, row["file"], row["function"], row["sink"],
+                               row["source_origin"], row["source_name"])
+    return conn.execute("SELECT * FROM findings WHERE fingerprint = ?", (fingerprint,)).fetchone()
+
+
+def _share_status(conn: sqlite3.Connection, finding_id: int, status: str, entry: str, now: str) -> None:
+    """Triage is the vulnerability's; its attack is a record of what happened, so its status follows.
+    Marked a false positive, the attack was none either and leaves the history."""
+    row = conn.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone()
+    if row is None or row["kind"] != "vulnerable":
+        return
+    twin = _twin_of(conn, row)
+    if twin is not None and twin["status"] != status:
+        conn.execute("UPDATE findings SET status = ? WHERE id = ?", (status, twin["id"]))
+        conn.execute("INSERT INTO notes (finding_id, kind, text, created_at) VALUES (?, 'status', ?, ?)",
+                     (twin["id"], entry, now))
+
+
+def _twin_key(row) -> tuple:
+    """What makes two reports of one app twins (see _TWIN): the same code, reached through the same input."""
+    return (row["rule"], row["file"], row["function"], row["sink"], row["source_origin"], row["source_name"])
+
+
+def _fingerprint(service, rule, kind, file, function, sink, origin, name) -> str:
+    """What makes reports one finding. Not the line: code that moves keeps its finding."""
+    key = ["v2", service, rule, kind, file, function, sink, origin, name]
+    return hashlib.sha256(json.dumps(key, default=str).encode()).hexdigest()
+
+
+def _adopt_legacy(conn: sqlite3.Connection, row: dict) -> Optional[sqlite3.Row]:
+    """Agents before fingerprint version 2 sent a method or an inner function by its bare name
+    (get, not UserView.get). A finding they recorded becomes this one, instead of staying behind as
+    a duplicate."""
+    function = row["function"] or ""
+    bare = function.rsplit(".", 1)[-1]
+    if bare == function:
+        return None  # nothing to adopt: the fingerprint is the one the migration gave it
+    found = conn.execute(
+        """SELECT id FROM findings WHERE scheme = 1 AND service = ? AND rule = ? AND kind = ? AND file = ?
+               AND function = ? AND sink IS ? AND source_origin IS ? AND source_name IS ?
+           ORDER BY last_seen DESC LIMIT 1""",
+        (row["service"], row["rule"], row["kind"], row["file"], bare, row["sink"], row["source_origin"],
+         row["source_name"]),
+    ).fetchone()
+    if found is not None:
+        conn.execute("UPDATE findings SET fingerprint = ?, function = ? WHERE id = ?",
+                     (row["fingerprint"], function, found["id"]))
+    return found
+
+
+def _refingerprint(conn: sqlite3.Connection) -> None:
+    """Fingerprints used to include the line, so code that moved became a new finding. Recompute
+    them without it and merge the findings that turn out to be one: the latest stays, with the
+    occurrences and reports of all, and a triage decision taken on any of them."""
+    if "scheme" not in {column[1] for column in conn.execute("PRAGMA table_info(findings)")}:
+        conn.execute("ALTER TABLE findings ADD COLUMN scheme INTEGER NOT NULL DEFAULT 1")
+    groups: Dict[str, List[sqlite3.Row]] = {}
+    for row in conn.execute("SELECT * FROM findings ORDER BY last_seen DESC, id DESC").fetchall():
+        fingerprint = _fingerprint(row["service"], row["rule"], row["kind"], row["file"], row["function"],
+                                   row["sink"], row["source_origin"], row["source_name"])
+        groups.setdefault(fingerprint, []).append(row)
+    for fingerprint, rows in groups.items():
+        keep, merged = rows[0], rows[1:]
+        status = keep["status"]
+        if status == "open":
+            status = next((r["status"] for r in merged if r["status"] in _TRIAGED), status)
+        for row in merged:
+            conn.execute("UPDATE events SET finding_id = ? WHERE finding_id = ?", (keep["id"], row["id"]))
+            conn.execute("UPDATE notes SET finding_id = ? WHERE finding_id = ?", (keep["id"], row["id"]))
+            conn.execute("DELETE FROM findings WHERE id = ?", (row["id"],))
+        conn.execute(
+            "UPDATE findings SET fingerprint = ?, status = ?, occurrences = ?, first_seen = ?, blocked = ? WHERE id = ?",
+            (fingerprint, status, sum(r["occurrences"] for r in rows), min(r["first_seen"] for r in rows),
+             max(r["blocked"] for r in rows), keep["id"]),
+        )
+
+
+_PARAM_TOKEN = re.compile(r"\{[^{}]+\}|<[^<>]+>")
+
+
+def _unify_severity(conn: sqlite3.Connection) -> None:
+    """Version 6: findings stored before took their severity from the verdict (an SQL injection
+    with no attack seen was high); they, and their events, now take their rule's."""
+    for rule, severity in _RULE_SEVERITY.items():
+        conn.execute("UPDATE findings SET severity = ? WHERE rule = ? AND severity != ?", (severity, rule, severity))
+    conn.execute(
+        """UPDATE events SET severity = (SELECT f.severity FROM findings f WHERE f.id = events.finding_id)
+           WHERE EXISTS (SELECT 1 FROM findings f WHERE f.id = events.finding_id AND f.severity != events.severity)"""
+    )
+
+
+def _reclassify_whole_paths(conn: sqlite3.Connection) -> None:
+    """Version 7: a whole file path from a request used to count as an attack wherever it pointed,
+    though an app's own frontend may send the paths it shows. Read again with the agent's rule, one
+    that goes nowhere sensitive is the code letting a request pick any file: a vulnerability, and
+    its reports no attacks."""
+    if _path_rule is None:
+        return
+    for row in conn.execute("SELECT * FROM findings WHERE rule = 'path-traversal' AND kind = 'exploit'").fetchall():
+        if _path_rule.classify(row["sink_value"] or "", row["source_value"] or "") != _path_rule.ABSOLUTE:
+            continue
+        conn.execute("UPDATE events SET kind = 'vulnerable', blocked = 0 WHERE finding_id = ?", (row["id"],))
+        twin = _twin_of(conn, row)
+        if twin is None:
+            fingerprint = _fingerprint(row["service"], row["rule"], "vulnerable", row["file"], row["function"],
+                                       row["sink"], row["source_origin"], row["source_name"])
+            conn.execute(  # the agent's message for this verdict
+                "UPDATE findings SET kind = 'vulnerable', blocked = 0, fingerprint = ?, message = ? WHERE id = ?",
+                (fingerprint, "Request input chose the whole file path", row["id"]))
+            continue
+        # Already reported as vulnerable code: one finding, with the reports and decisions of both.
+        status = twin["status"] if twin["status"] != "open" or row["status"] not in _TRIAGED else row["status"]
+        conn.execute("UPDATE events SET finding_id = ? WHERE finding_id = ?", (twin["id"], row["id"]))
+        conn.execute("UPDATE notes SET finding_id = ? WHERE finding_id = ?", (twin["id"], row["id"]))
+        conn.execute(
+            "UPDATE findings SET status = ?, occurrences = occurrences + ?, first_seen = MIN(first_seen, ?), "
+            "last_seen = MAX(last_seen, ?) WHERE id = ?",
+            (status, row["occurrences"], row["first_seen"], row["last_seen"], twin["id"]))
+        conn.execute("DELETE FROM findings WHERE id = ?", (row["id"],))
+
+
+def _add_route_hits(conn: sqlite3.Connection) -> None:
+    """Version 5: routes count the requests they served. Older databases get the columns."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(routes)")}
+    if "hits" not in columns:
+        conn.execute("ALTER TABLE routes ADD COLUMN hits INTEGER NOT NULL DEFAULT 0")
+    if "last_hit" not in columns:
+        conn.execute("ALTER TABLE routes ADD COLUMN last_hit TEXT")
+
+
+def _route_for(method: str, path: str, exact: dict, matchers: list) -> Optional[int]:
+    """The discovered route a counted request belongs to: its own template first, then a route
+    for any method (Django), then a route template that matches the raw path. HEAD falls back to
+    GET, which serves it."""
+    methods = (method, "ANY", "GET") if method == "HEAD" else (method, "ANY")
+    for candidate in methods:
+        route_id = exact.get((candidate, path))
+        if route_id is not None:
+            return route_id
+    for r_method, route_id, pattern in matchers:
+        if pattern is not None and r_method in methods and pattern.match(path):
+            return route_id
+    return None
+
+
+def _compile_route_pattern(template: str):
+    if not _PARAM_TOKEN.search(template):
+        return None
+    parts = []
+    pos = 0
+    for m in _PARAM_TOKEN.finditer(template):
+        parts.append(re.escape(template[pos:m.start()]))
+        token = m.group(0).lower()
+        parts.append(".+" if (":path" in token or "path:" in token) else "[^/]+")
+        pos = m.end()
+    parts.append(re.escape(template[pos:]))
+    return re.compile("^" + "".join(parts) + "$")
+
+
+def _normalize_finding_path(method: str, raw_path: str, source_origin: str, source_name: str,
+                            source_value: str, endpoints: dict, route_matchers: list) -> str:
+    if (method, raw_path) in endpoints:
+        return raw_path
+    for r_method, r_path, pattern in route_matchers:
+        if (r_method == method or r_method == "ANY") and pattern.match(raw_path):
+            return r_path
+    if source_origin == "path" and source_name and source_value and not _PARAM_TOKEN.search(raw_path):
+        pname = re.sub(r"[^a-zA-Z0-9_]+", "_", source_name).strip("_") or "param"
+        placeholder = "{" + pname + "}"
+        candidates = []
+        for cand in (source_value, unquote(source_value)):
+            if cand and cand not in candidates:
+                candidates.append(cand)
+        segments = raw_path.split("/")
+        for i in range(len(segments) - 1, 0, -1):
+            if segments[i] in candidates:
+                segments[i] = placeholder
+                return "/".join(segments)
+        for cand in candidates:
+            suffix = "/" + cand
+            if raw_path.endswith(suffix):
+                return raw_path[:-len(suffix)] + "/" + placeholder
+    return raw_path
+
+
+def _route_search_path(path: str) -> str:
+    m = _PARAM_TOKEN.search(path)
+    if not m:
+        return path
+    return path[:m.start()] or "/"
+
+
+_RULE_CATEGORY = {
+    "sql-injection": "database", "nosql-injection": "database",
+    "command-injection": "command", "argument-injection": "command",
+    "path-traversal": "filesystem",
+    "ssrf": "network",
+    "code-injection": "code", "insecure-deserialization": "code",
+    "ssti": "template",
+    "xxe": "xml",
+    "ldap-injection": "ldap",
+    "open-redirect": "response", "reflected-xss": "response", "insecure-cookie": "response",
+    "weak-hash": "crypto",
+    "regex-injection": "regex",
+}
+# For a rule the collector does not know, the sink's name says what kind of thing it is.
+_SINK_HINTS = (
+    ("database", ("sqlite", "psycopg", "asyncpg", "mysql", "pymongo")),
+    ("command", ("os.system", "subprocess", "popen")),
+    ("network", ("urllib", "http.client", "httpx", "aiohttp", "requests.")),
+    ("filesystem", ("builtins.open", "io.open", "os.open", "os.remove", "os.unlink", "send_file", "pathlib")),
+    ("code", ("eval", "exec", "pickle")),
+    ("template", ("jinja", "mako")),
+    ("xml", ("lxml", "xml.")),
+    ("ldap", ("ldap",)),
+    ("response", ("redirect", "html", "cookie")),
+    ("crypto", ("hashlib",)),
+    ("regex", ("re.", "regex")),
+)
+
+
+def _sink_category(sink: str, rule: Optional[str]) -> str:
+    """What kind of thing a sink is, for grouping on the map. The rule decides when the collector
+    knows it; a sink's name can mislead (urllib's urlopen is no file)."""
+    category = _RULE_CATEGORY.get((rule or "").lower())
+    if category:
+        return category
+    name = (sink or "").lower()
+    for category, hints in _SINK_HINTS:
+        if any(hint in name for hint in hints):
+            return category
+    return "other"
+
+
+def _public(row: sqlite3.Row) -> dict:
+    item = dict(row)
+    item.pop("fingerprint", None)
+    item.pop("scheme", None)
+    item["stack"] = json.loads(item.get("stack") or "[]")
+    item["blocked"] = bool(item["blocked"])
+    return item

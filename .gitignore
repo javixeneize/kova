@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+.venv/
+*.egg-info/
+build/
+dist/
+
+# The agent's output when it runs
+*.jsonl
+*.sarif
+
+# The collector's database, its WAL files and any copy of it: findings hold request payloads,
+# parameter values and paths from the machine the apps ran on
+*.db
+*.db-shm
+*.db-wal
+*.db.*
+
+# Dashboard dependencies (the built dashboard in iast_server/static is committed)
+dashboard/node_modules/
+
+# Local files
+.DS_Store
+.claude/

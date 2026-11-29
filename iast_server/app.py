@@ -1,0 +1,381 @@
+"""Flask app: the API agents send findings to, the API the dashboard reads, and the dashboard itself.
+
+Everything an agent sends is treated as untrusted: findings carry attack payloads by design.
+"""
+
+from __future__ import annotations
+
+import atexit
+import csv
+import hmac
+import io
+import json
+import os
+import threading
+import time
+from typing import Iterable, Iterator, List, Optional
+
+from flask import Flask, Response, abort, jsonify, request, send_from_directory
+from werkzeug.security import safe_join
+
+from . import __version__
+from .store import InvalidFinding, Store
+
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+_MAX_BATCH = 1000
+_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+
+
+def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_hosts: Iterable[str] = (),
+               static_dir: str = STATIC_DIR) -> Flask:
+    app = Flask(__name__, static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
+    store = Store(db_path)
+    pulse = Pulse()
+    atexit.register(pulse.stop)
+    app.extensions["iast_store"] = store
+    app.extensions["iast_pulse"] = pulse
+    hosts = _LOCAL_HOSTS | {_hostname(h) for h in allowed_hosts if h.strip()}
+
+    @app.before_request
+    def check_host():
+        # Other Host headers are refused, so a web page cannot reach the dashboard through DNS rebinding.
+        if _hostname(request.host) not in hosts:
+            abort(400, "unexpected Host header")
+
+    @app.after_request
+    def security_headers(response):
+        response.headers.setdefault("Content-Security-Policy", _CSP)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        return response
+
+    @app.post("/api/findings")
+    def ingest():
+        if token and not _has_token(request.headers.get("Authorization", ""), token):
+            return jsonify(error="missing or wrong token"), 401
+        payload = request.get_json(silent=True)  # JSON only: a cross-site form cannot post here
+        items = payload if isinstance(payload, list) else [payload] if isinstance(payload, dict) else None
+        if items is None:
+            return jsonify(error="send a finding, or a list of findings, as JSON"), 400
+        if len(items) > _MAX_BATCH:
+            return jsonify(error=f"at most {_MAX_BATCH} findings per request"), 400
+        result = store.ingest_many(items)
+        if result["new"] or result["updated"]:
+            pulse.beat()
+        return jsonify(result)
+
+    @app.post("/api/routes")
+    def ingest_routes():
+        if token and not _has_token(request.headers.get("Authorization", ""), token):
+            return jsonify(error="missing or wrong token"), 401
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not isinstance(payload.get("routes"), list):
+            return jsonify(error="send {service, framework, routes: [...]} as JSON"), 400
+        try:
+            stored = store.ingest_routes(payload.get("service", ""), payload.get("framework", ""), payload["routes"])
+        except InvalidFinding as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify({"stored": stored})
+
+    @app.post("/api/hits")
+    def ingest_hits():
+        """How many requests each route served since the agent's last report."""
+        if token and not _has_token(request.headers.get("Authorization", ""), token):
+            return jsonify(error="missing or wrong token"), 401
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not isinstance(payload.get("hits"), list):
+            return jsonify(error="send {service, hits: [{method, path, count}]} as JSON"), 400
+        if len(payload["hits"]) > _MAX_BATCH:
+            return jsonify(error=f"at most {_MAX_BATCH} counts per request"), 400
+        try:
+            first_runs = store.ingest_hits(payload.get("service", ""), payload["hits"])
+        except InvalidFinding as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify({"first_runs": first_runs})
+
+    @app.get("/api/map")
+    def app_map():
+        service = (request.args.get("service") or "").strip()
+        if not service:
+            return jsonify(error="service query parameter is required"), 400
+        return jsonify(store.app_map(service))
+
+    @app.get("/api/events")
+    def recent_events():
+        return jsonify(store.events(after=request.args.get("after", 0, type=int) or 0,
+                                    service=request.args.get("service", ""),
+                                    limit=request.args.get("limit", 30, type=int) or 30,
+                                    since=request.args.get("since", 0.0, type=float) or 0.0))
+
+    @app.get("/api/stream")
+    def stream():
+        """Server-sent events: a `reports` event with each batch of new reports. The browser
+        reconnects by itself and sends Last-Event-ID, so the page misses nothing in between."""
+        catch_up = False
+        try:
+            last = int(request.headers.get("Last-Event-ID", ""))
+            catch_up = True
+        except ValueError:
+            last = store.last_event()
+        return Response(_events(store, pulse, last, catch_up=catch_up), mimetype="text/event-stream",
+                        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.get("/api/findings")
+    def list_findings():
+        filters = {k: request.args.get(k, "") for k in ("service", "severity", "rule", "kind", "status")}
+        limit = request.args.get("limit", 500, type=int) or 500
+        sort = request.args.get("sort", "severity")
+        order = request.args.get("order", "")
+        # view=vulnerabilities: one row per vulnerability, its attacks folded in. services=a,b: those apps.
+        services = [s for s in request.args.get("services", "").split(",") if s][:100]
+        return jsonify(store.list(filters, q=request.args.get("q", "")[:200], limit=limit, sort=sort, order=order,
+                                  vulnerabilities=request.args.get("view") == "vulnerabilities", services=services))
+
+    @app.post("/api/findings/bulk")
+    def bulk_update_findings():
+        body = request.get_json(silent=True) or {}
+        ids = body.get("ids")
+        if not isinstance(ids, list) or not ids:
+            return jsonify(error="ids must be a non-empty list"), 400
+        try:
+            updated = store.bulk_set_status(ids, body.get("status"), note=body.get("note") or "")
+        except InvalidFinding as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify({"updated": updated})
+
+    @app.get("/api/findings/<int:finding_id>")
+    def get_finding(finding_id: int):
+        finding = store.get(finding_id)
+        return jsonify(finding) if finding else (jsonify(error="not found"), 404)
+
+    @app.patch("/api/findings/<int:finding_id>")
+    def update_finding(finding_id: int):
+        body = request.get_json(silent=True) or {}
+        try:
+            finding = store.set_status(finding_id, body.get("status"), note=body.get("note") or "")
+        except InvalidFinding as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(finding) if finding else (jsonify(error="not found"), 404)
+
+    @app.post("/api/findings/<int:finding_id>/notes")
+    def add_finding_note(finding_id: int):
+        body = request.get_json(silent=True) or {}
+        try:
+            note = store.add_note(finding_id, body.get("text"))
+        except InvalidFinding as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(note) if note else (jsonify(error="not found"), 404)
+
+    @app.delete("/api/findings/<int:finding_id>/notes/<int:note_id>")
+    def delete_finding_note(finding_id: int, note_id: int):
+        deleted = store.delete_note(finding_id, note_id)
+        return jsonify({"deleted": True}) if deleted else (jsonify(error="not found"), 404)
+
+    @app.delete("/api/services/<path:service>")
+    def delete_service(service: str):
+        try:
+            removed = store.delete_service(service)
+        except InvalidFinding as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(removed)
+
+    @app.get("/api/export")
+    def export_findings():
+        fmt = (request.args.get("format") or "json").lower()
+        filters = {k: request.args.get(k, "") for k in ("service", "severity", "rule", "kind", "status")}
+        services = [s for s in request.args.get("services", "").split(",") if s][:100]
+        items = store.list(filters, q=request.args.get("q", "")[:200], limit=2000,
+                           sort=request.args.get("sort", "severity"), order=request.args.get("order", ""),
+                           services=services)
+        raw_scope = filters["service"] or "all"
+        scope = "".join(c if c.isalnum() or c in "._-" else "_" for c in raw_scope)[:64] or "all"
+        if fmt == "sarif":
+            payload = json.dumps(_to_sarif(items), indent=2, ensure_ascii=False) + "\n"
+            return Response(payload, mimetype="application/sarif+json",
+                            headers={"Content-Disposition": f'attachment; filename="iast-{scope}.sarif"'})
+        if fmt == "csv":
+            payload = _to_csv(items)
+            return Response(payload, mimetype="text/csv; charset=utf-8",
+                            headers={"Content-Disposition": f'attachment; filename="iast-{scope}.csv"'})
+        if fmt == "json":
+            payload = json.dumps(items, indent=2, ensure_ascii=False) + "\n"
+            return Response(payload, mimetype="application/json",
+                            headers={"Content-Disposition": f'attachment; filename="iast-{scope}.json"'})
+        return jsonify(error="format must be sarif, csv or json"), 400
+
+    @app.get("/api/summary")
+    def summary():
+        return jsonify(store.summary(request.args.get("service", "")))
+
+    @app.get("/api/activity")
+    def activity():
+        return jsonify(store.activity(request.args.get("service", ""),
+                                      window_key=request.args.get("window", "auto")))
+
+    @app.get("/api/backlog")
+    def backlog():
+        return jsonify(store.backlog(request.args.get("service", ""),
+                                     window_key=request.args.get("window", "30d")))
+
+    @app.get("/")
+    @app.get("/<path:path>")
+    def dashboard(path: str = "index.html"):
+        if path.startswith("api/"):
+            abort(404)
+        if not os.path.isfile(os.path.join(static_dir, "index.html")):
+            return ("The dashboard is not built yet: run `npm install` and `npm run build` in dashboard/.\n", 503,
+                    {"Content-Type": "text/plain; charset=utf-8"})
+        target = safe_join(static_dir, path)
+        return send_from_directory(static_dir, path if target and os.path.isfile(target) else "index.html")
+
+    return app
+
+
+class Pulse:
+    """Wakes the event streams as soon as an agent reports. Streams also look at the database
+    every few seconds, for reports that reach another collector process."""
+
+    def __init__(self):
+        self._changed = threading.Condition()
+        self._count = 0
+        self._stopped = False
+
+    @property
+    def stopped(self) -> bool:
+        return self._stopped
+
+    def beat(self) -> None:
+        with self._changed:
+            self._count += 1
+            self._changed.notify_all()
+
+    def stop(self) -> None:
+        with self._changed:
+            self._stopped = True
+            self._changed.notify_all()
+
+    def count(self) -> int:
+        with self._changed:
+            return self._count
+
+    def wait(self, seen: int, timeout: float) -> int:
+        """Waits until there has been a beat since `seen` (or for `timeout`); returns the count."""
+        with self._changed:
+            if not self._stopped and self._count == seen:
+                self._changed.wait(timeout)
+            return self._count
+
+
+def _events(store: Store, pulse: Pulse, last: int, poll: float = 5.0, keepalive: float = 15.0,
+            catch_up: bool = False) -> Iterator[str]:
+    batch_size = 100
+    seen = pulse.count()
+    last_activity = time.monotonic()
+    immediate = catch_up
+    yield "retry: 3000\n\n"
+    while not pulse.stopped:
+        if not immediate:
+            seen = pulse.wait(seen, poll)
+            if pulse.stopped:
+                break
+        immediate = False
+        reports = store.events(after=last, limit=batch_size, ascending=True)
+        if reports:
+            last = reports[-1]["id"]
+            last_activity = time.monotonic()
+            yield f"id: {last}\nevent: reports\ndata: {json.dumps(reports)}\n\n"
+            if len(reports) == batch_size:
+                immediate = True  # drain bursts immediately without dropping or waiting
+        elif time.monotonic() - last_activity >= keepalive:
+            last_activity = time.monotonic()
+            yield ": still here\n\n"
+
+
+def _hostname(host: str) -> str:
+    host = host.strip().lower()
+    if host.startswith("["):
+        return host[1:host.find("]")] if "]" in host else host
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
+
+def _has_token(header: str, token: str) -> bool:
+    scheme, _, value = header.partition(" ")
+    return scheme.lower() == "bearer" and hmac.compare_digest(value.strip().encode(), token.encode())
+
+
+_SARIF_LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
+_SARIF_SCORE = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "3.0"}
+
+
+def _to_sarif(findings: List[dict]) -> dict:
+    rules_map = {}
+    results = []
+    for f in findings:
+        rule_id = f.get("rule") or "finding"
+        cwe = f.get("cwe") or ""
+        cwe_num = cwe.split("-", 1)[1] if cwe.startswith("CWE-") else ""
+        sev = f.get("severity") or "medium"
+        if rule_id not in rules_map:
+            title = rule_id.replace("-", " ").title()
+            rules_map[rule_id] = {
+                "id": rule_id,
+                "name": "".join(w.capitalize() for w in rule_id.split("-")),
+                "shortDescription": {"text": title},
+                "defaultConfiguration": {"level": _SARIF_LEVEL.get(sev, "warning")},
+                "properties": {
+                    "tags": ["security", *([f"external/cwe/cwe-{cwe_num}"] if cwe_num else [])],
+                    "security-severity": _SARIF_SCORE.get(sev, "5.5"),
+                },
+                **({"helpUri": f"https://cwe.mitre.org/data/definitions/{cwe_num}.html"} if cwe_num else {}),
+            }
+        text = f"{f.get('message') or rule_id}: {f.get('source_origin')} '{f.get('source_name')}' reached {f.get('sink')}"
+        if f.get("blocked"):
+            text += " (blocked)"
+        results.append({
+            "ruleId": rule_id,
+            "level": _SARIF_LEVEL.get(sev, "warning"),
+            "message": {"text": text},
+            "locations": [{"physicalLocation": {
+                "artifactLocation": {"uri": f.get("file") or "unknown"},
+                "region": {"startLine": max(1, int(f.get("line") or 1))},
+            }}],
+            "properties": {
+                "id": f.get("id"), "service": f.get("service"), "kind": f.get("kind"),
+                "severity": sev, "status": f.get("status"), "cwe": cwe, "sink": f.get("sink"),
+                "sink_value": f.get("sink_value"), "source_origin": f.get("source_origin"),
+                "source_name": f.get("source_name"), "method": f.get("method"), "path": f.get("path"),
+                "occurrences": f.get("occurrences"), "blocked": f.get("blocked"),
+            },
+        })
+    return {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {"name": "iast-agent", "version": __version__, "rules": list(rules_map.values())}},
+            "results": results,
+        }],
+    }
+
+
+def _csv_cell(value) -> str:
+    """Escape leading formula characters (=, +, -, @, tab, CR) so spreadsheets cannot execute attack payloads."""
+    text = "" if value is None else str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def _to_csv(findings: List[dict]) -> str:
+    buf = io.StringIO()
+    columns = ("id", "service", "status", "severity", "kind", "blocked", "rule", "cwe", "method", "path",
+               "source_origin", "source_name", "sink", "file", "line", "function", "occurrences",
+               "first_seen", "last_seen", "message")
+    writer = csv.writer(buf)
+    writer.writerow(columns)
+    for f in findings:
+        writer.writerow([_csv_cell(f.get(col)) for col in columns])
+    return buf.getvalue()
