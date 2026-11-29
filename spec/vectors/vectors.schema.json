@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/javixeneize/kova/blob/main/spec/vectors/vectors.schema.json",
+  "title": "Kova conformance vectors",
+  "description": "One rule's conformance vectors: what reached a dangerous call, what the request sent, and what an agent must report. Every Kova agent runs them; see docs/conformance.md.",
+  "type": "object",
+  "required": ["rule", "about", "vectors"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "rule": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "The rule every finding of this file reports; the file is named after it." },
+    "cwe": { "type": "string", "pattern": "^CWE-[0-9]+$" },
+    "about": { "type": "string", "description": "What makes an exploit, a vulnerability or nothing for this rule." },
+    "vectors": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/vector" } }
+  },
+  "$defs": {
+    "vector": {
+      "type": "object",
+      "required": ["id", "sink", "expect"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "Unique across every file." },
+        "about": { "type": "string" },
+        "sink": {
+          "enum": ["sql", "shell", "argv", "path", "fetch", "code", "template", "regex", "mongo", "ldap-filter", "ldap-dn",
+                   "xml", "deserialize", "hash", "redirect", "html", "cookie"],
+          "description": "The kind of dangerous call; the fields it needs are listed below."
+        },
+        "input": {
+          "description": "The request's value, or several values of one request.",
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+          ]
+        },
+        "expect": { "enum": ["exploit", "vulnerable", "none"], "description": "The worst finding the agent reports for this call: of the file's rule, or none at all." },
+        "languages": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Only the agents for these languages run the vector (default: every agent)." },
+
+        "statement": { "type": "string", "description": "sql: the statement the database gets." },
+        "dialect": { "enum": ["sqlite", "postgres", "mysql"], "description": "sql: whose quoting and comments apply (default sqlite)." },
+        "command": { "type": "string", "description": "shell: the command a shell runs." },
+        "argv": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "argv: a program and its arguments, run without a shell (unless the program is a shell given -c)." },
+        "path": { "type": "string", "description": "path: the file path a file call opens." },
+        "url": { "type": "string", "description": "fetch: the URL the server requests." },
+        "redirects": { "type": "array", "items": { "type": "string" }, "description": "fetch: where the response redirects, hop by hop." },
+        "code": { "type": "string", "description": "code: the source an eval or exec runs, in the vector's language." },
+        "template": { "type": "string", "description": "template: the template's source ({{ }} and {% %} syntax)." },
+        "pattern": { "type": "string", "description": "regex: the pattern compiled." },
+        "query": { "type": "array", "minItems": 1, "description": "mongo: the filters, updates or pipelines a MongoDB call gets, as JSON." },
+        "filter": { "type": "string", "description": "ldap-filter: the search filter." },
+        "dn": { "type": "string", "description": "ldap-dn: the distinguished name." },
+        "escaped": { "enum": ["filter", "dn"], "description": "ldap: the app ran the input through the LDAP library's filter or DN escaping first." },
+        "document": { "type": "string", "description": "xml: the document a parser that resolves external entities gets." },
+        "format": { "enum": ["pickle", "yaml"], "description": "deserialize: the format read." },
+        "data_base64": { "type": "string", "contentEncoding": "base64", "description": "deserialize (pickle): the bytes read." },
+        "data": { "type": "string", "description": "deserialize (yaml): the text read; hash: the text hashed." },
+        "algorithm": { "type": "string", "description": "hash: the algorithm, as the code names it (md5, SHA-1, sha256...)." },
+        "location": { "type": "string", "description": "redirect: the Location header of a 3xx response." },
+        "host": { "type": "string", "description": "redirect: the app's own host." },
+        "body": { "type": "string", "description": "html: the HTML response's body." },
+        "set_cookie": { "type": "string", "description": "cookie: the Set-Cookie header." },
+        "https": { "type": "boolean", "description": "cookie: whether the response goes over HTTPS (default false)." }
+      },
+      "allOf": [
+        { "if": { "properties": { "sink": { "const": "sql" } } }, "then": { "required": ["statement", "input"] } },
+        { "if": { "properties": { "sink": { "const": "shell" } } }, "then": { "required": ["command", "input"] } },
+        { "if": { "properties": { "sink": { "const": "argv" } } }, "then": { "required": ["argv", "input"] } },
+        { "if": { "properties": { "sink": { "const": "path" } } }, "then": { "required": ["path", "input"] } },
+        { "if": { "properties": { "sink": { "const": "fetch" } } }, "then": { "required": ["url", "input"] } },
+        { "if": { "properties": { "sink": { "const": "code" } } }, "then": { "required": ["code", "input", "languages"] } },
+        { "if": { "properties": { "sink": { "const": "template" } } }, "then": { "required": ["template", "input"] } },
+        { "if": { "properties": { "sink": { "const": "regex" } } }, "then": { "required": ["pattern", "input"] } },
+        { "if": { "properties": { "sink": { "const": "mongo" } } }, "then": { "required": ["query", "input"] } },
+        { "if": { "properties": { "sink": { "const": "ldap-filter" } } }, "then": { "required": ["filter", "input"] } },
+        { "if": { "properties": { "sink": { "const": "ldap-dn" } } }, "then": { "required": ["dn", "input"] } },
+        { "if": { "properties": { "sink": { "const": "xml" } } }, "then": { "required": ["document", "input"] } },
+        { "if": { "properties": { "sink": { "const": "deserialize" } } }, "then": { "required": ["format", "input", "languages"] } },
+        { "if": { "properties": { "format": { "const": "pickle" } }, "required": ["format"] }, "then": { "required": ["data_base64"] } },
+        { "if": { "properties": { "format": { "const": "yaml" } }, "required": ["format"] }, "then": { "required": ["data"] } },
+        { "if": { "properties": { "sink": { "const": "hash" } } }, "then": { "required": ["algorithm", "data", "input"] } },
+        { "if": { "properties": { "sink": { "const": "redirect" } } }, "then": { "required": ["location", "host", "input"] } },
+        { "if": { "properties": { "sink": { "const": "html" } } }, "then": { "required": ["body", "input"] } },
+        { "if": { "properties": { "sink": { "const": "cookie" } } }, "then": { "required": ["set_cookie"] } }
+      ]
+    }
+  }
+}

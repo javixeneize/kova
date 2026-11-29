@@ -1,0 +1,44 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "weak-hash",
+  "cwe": "CWE-328",
+  "about": "Hashing request input with MD5 or SHA-1 is vulnerable; SHA-256 and stronger algorithms or static inputs are safe.",
+  "vectors": [
+    {
+      "id": "hash-md5-password",
+      "about": "Request input hashed with MD5",
+      "sink": "hash",
+      "algorithm": "md5",
+      "data": "hunter2",
+      "input": "hunter2",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "hash-sha1-token",
+      "about": "Request input hashed with SHA-1",
+      "sink": "hash",
+      "algorithm": "SHA-1",
+      "data": "secret-token-value",
+      "input": "secret-token-value",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "hash-sha256-safe",
+      "about": "SHA-256 is strong and safe",
+      "sink": "hash",
+      "algorithm": "sha256",
+      "data": "hunter2",
+      "input": "hunter2",
+      "expect": "none"
+    },
+    {
+      "id": "hash-md5-static-safe",
+      "about": "MD5 of static server string unrelated to request",
+      "sink": "hash",
+      "algorithm": "md5",
+      "data": "static-etag-v1",
+      "input": "alice",
+      "expect": "none"
+    }
+  ]
+}

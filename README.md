@@ -37,6 +37,8 @@ process, with no code changes and zero third-party agent dependencies, and watch
 
 A self-contained collector and dashboard bring it all together: every app, its open vulnerabilities, the attacks on it, the endpoints your tests really exercised, an attack-surface map, and a live stream.
 
+> **Why *Kova*?** *Kova* comes from **Finnish**, where it means *hard, tough, solid, resilient* — the goal of hardening web applications from the inside so runtime attacks break against them instead of breaking in (also echoed by the faceted crystal **K** emblem).
+
 <p align="center">
   <img src="docs/images/applications.png" alt="Kova's home: every app, its open vulnerabilities and the attacks on it" width="900">
 </p>
@@ -166,6 +168,7 @@ Kova's collector API is agent-agnostic. The **Python agent** is ready today and 
 | 📊 [The collector & dashboard](docs/dashboard.md) | Running `kova-server`, reverse-proxy & security hardening, every dashboard view, export formats, and complete REST/SSE API reference |
 | 🧪 [Testing & demos](docs/testing.md) | Hands-on demo apps for every rule, live `curl` walkthroughs, running the test suite, and troubleshooting |
 | 🛰️ [The agent protocol](docs/protocol.md) | How every agent, in any language, reports findings, routes and request counts to the collector, with JSON Schemas |
+| 🎯 [Conformance vectors](docs/conformance.md) | Shared cross-language detection test suite (`spec/vectors/`) every Kova agent validates against |
 
 ## 🗂️ Project layout
 
@@ -179,6 +182,7 @@ kova/
 ├── iast_server/       Collector & dashboard server (Flask + SQLite)
 │   └── static/        Pre-built dashboard bundle (runs without Node)
 ├── dashboard/         Dashboard source (Vue 3, Vite, Tailwind CSS)
+├── spec/              Language-agnostic protocol JSON Schemas & shared conformance test vectors
 ├── tests/             Automated test suite + vulnerable fixture apps
 ├── docs/              Guides and dashboard screenshots
 └── examples/          Helper script for driving the iast-demo Flask app

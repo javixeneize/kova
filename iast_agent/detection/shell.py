@@ -85,24 +85,45 @@ def _at(command: str, value: str, start: int) -> Optional[str]:
     if (start > 0 and command[start - 1].isalnum()) or (end < len(command) and command[end].isalnum()):
         return None
     if state is None:
-        if (value.startswith("-") and (start == 0 or command[start - 1].isspace())) or \
-                any(part.startswith("-") for part in value.split()[1:]):
+        if ((value.startswith("-") and (start == 0 or command[start - 1].isspace())) or
+                any(part.startswith("-") for part in value.split()[1:])) and \
+                not _after_end_of_options(command, start):
             return OPTION
         if any(c.isspace() for c in value):
             return ARGUMENT
     return WORD
 
 
+# What ends one simple command and starts the next, as far as "--" goes.
+_COMMAND_BREAKS = ";&|\n(`"
+
+
+def _after_end_of_options(command: str, start: int) -> bool:
+    """True when an unquoted "--" stands as a word earlier in the same simple command: the program
+    takes what follows as names or values, even when it starts with "-" (tar -czf out.tgz -- -rf)."""
+    begin = max(command.rfind(c, 0, start) for c in _COMMAND_BREAKS) + 1
+    i = command.find("--", begin, start)
+    while i != -1:
+        alone = (i == begin or command[i - 1].isspace()) and command[i + 2:i + 3].isspace()
+        if alone and quote_state(command, i) is None:
+            return True
+        i = command.find("--", i + 1, start)
+    return False
+
+
 def classify_argv(argv: Sequence[str], value: str, skip: Iterable[int] = ()) -> Optional[str]:
     """For a command run without a shell. `skip` lists positions that are literals in the code."""
     skip = set(skip)
+    # "--" ends the options: the arguments after it are names or values, even when they start
+    # with "-" (["tar", "-czf", "out.tgz", "--", "-rf"]).
+    options_end = argv.index("--") if "--" in argv else len(argv)
     worst = None
     for i, arg in enumerate(argv):
         if i in skip or value not in arg:
             continue
         if i == 0 and (arg == value or arg.endswith(("/" + value, "\\" + value))):
             verdict = EXECUTABLE
-        elif arg == value and value.startswith("-"):
+        elif arg == value and value.startswith("-") and i <= options_end:
             verdict = OPTION
         else:
             continue

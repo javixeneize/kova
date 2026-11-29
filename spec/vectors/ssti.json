@@ -1,0 +1,48 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "ssti",
+  "cwe": "CWE-1336",
+  "about": "Template source construction: introducing {{ }}, {% %}, {# #}, or whitespace-control delimiters is an exploit; concatenating plain text into template source is vulnerable; static templates are safe.",
+  "vectors": [
+    {
+      "id": "ssti-expression",
+      "about": "Jinja2 expression injection",
+      "sink": "template",
+      "template": "Hello {{7*7}}!",
+      "input": "{{7*7}}",
+      "expect": "exploit"
+    },
+    {
+      "id": "ssti-block-tag",
+      "about": "Block statement tag injection",
+      "sink": "template",
+      "template": "Hi {% if 1 %}x{% endif %}",
+      "input": "{% if 1 %}x{% endif %}",
+      "expect": "exploit"
+    },
+    {
+      "id": "ssti-whitespace-control-long",
+      "about": "Long whitespace-control {%- ... -%} payload (>256 chars)",
+      "sink": "template",
+      "template": "{%-                                                                                                                                                                                                                                                                                                            print(7*7) -%}",
+      "input": "{%-                                                                                                                                                                                                                                                                                                            print(7*7) -%}",
+      "expect": "exploit"
+    },
+    {
+      "id": "ssti-plain-text-concat",
+      "about": "Benign text concatenated into template source",
+      "sink": "template",
+      "template": "Hello alice!",
+      "input": "alice",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "ssti-static-template",
+      "about": "Static template source using variable placeholder",
+      "sink": "template",
+      "template": "Hello {{ name }}!",
+      "input": "alice",
+      "expect": "none"
+    }
+  ]
+}

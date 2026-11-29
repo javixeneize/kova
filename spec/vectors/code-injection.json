@@ -1,0 +1,52 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "code-injection",
+  "cwe": "CWE-94",
+  "about": "Dynamic code evaluation (eval/exec): request input adding syntax/calls is an exploit; a single literal/number/identifier is vulnerable; static code is safe.",
+  "vectors": [
+    {
+      "id": "code-py-import-call",
+      "about": "Python __import__('os').getcwd() call in eval",
+      "sink": "code",
+      "languages": [
+        "python"
+      ],
+      "code": "__import__('os').getcwd()",
+      "input": "__import__('os').getcwd()",
+      "expect": "exploit"
+    },
+    {
+      "id": "code-py-expression",
+      "about": "Arithmetic expression in eval",
+      "sink": "code",
+      "languages": [
+        "python"
+      ],
+      "code": "1 + 2 * 3",
+      "input": "1 + 2 * 3",
+      "expect": "exploit"
+    },
+    {
+      "id": "code-py-literal-number",
+      "about": "Plain numeric literal passed to eval",
+      "sink": "code",
+      "languages": [
+        "python"
+      ],
+      "code": "12345",
+      "input": "12345",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "code-py-static-safe",
+      "about": "Static eval unrelated to request input",
+      "sink": "code",
+      "languages": [
+        "python"
+      ],
+      "code": "1 + 1",
+      "input": "alice",
+      "expect": "none"
+    }
+  ]
+}

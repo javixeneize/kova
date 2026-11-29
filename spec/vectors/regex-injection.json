@@ -1,0 +1,56 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "regex-injection",
+  "cwe": "CWE-1333",
+  "about": "Regular expressions compiled from request input: nested quantifiers, fixed repeats of quantifiers, or overlapping alternations are exploits (ReDoS); plain user patterns are vulnerable; static patterns are safe.",
+  "vectors": [
+    {
+      "id": "regex-nested-plus",
+      "about": "Classic (a+)+ nested quantifier",
+      "sink": "regex",
+      "pattern": "(a+)+$",
+      "input": "(a+)+$",
+      "expect": "exploit"
+    },
+    {
+      "id": "regex-fixed-repeat",
+      "about": "Quantified group repeated with fixed {50}",
+      "sink": "regex",
+      "pattern": "(a+){50}",
+      "input": "(a+){50}",
+      "expect": "exploit"
+    },
+    {
+      "id": "regex-overlapping-alt",
+      "about": "Overlapping alternation (\\w|a)+",
+      "sink": "regex",
+      "pattern": "(\\w|a)+",
+      "input": "(\\w|a)+",
+      "expect": "exploit"
+    },
+    {
+      "id": "regex-disjoint-alt-vulnerable",
+      "about": "Disjoint alternation (\\d|[a-z])+ is not ReDoS, still user-controlled pattern",
+      "sink": "regex",
+      "pattern": "(\\d|[a-z])+",
+      "input": "(\\d|[a-z])+",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "regex-plain-pattern",
+      "about": "Plain search text compiled as regex",
+      "sink": "regex",
+      "pattern": "invoice",
+      "input": "invoice",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "regex-static-safe",
+      "about": "Static regex unrelated to request input",
+      "sink": "regex",
+      "pattern": "^[a-z0-9_-]+$",
+      "input": "alice",
+      "expect": "none"
+    }
+  ]
+}
