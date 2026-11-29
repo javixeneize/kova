@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import Icon from './Icon.vue'
-import { LANGUAGE, appAvatarClass, appInitials, compact, exploitedAttacks, frameworkLabel } from '../format'
+import { appAvatarClass, appInitials, compact, exploitedAttacks, frameworkLabel, languageOf } from '../format'
 
 // The bar over every page: the logo goes home, the switcher says where you are (one app or all of
 // them) and jumps to another app. The page's own tabs come in through the default slot; the
@@ -16,6 +16,9 @@ const open = ref(false)
 const query = ref('')
 const search = ref(null)
 const current = computed(() => props.services.find((s) => s.service === props.service) || null)
+// The open app's language and framework, as far as they are known: "Python · Flask".
+const stack = computed(() =>
+  [languageOf(current.value), current.value?.framework && frameworkLabel(current.value.framework)].filter(Boolean).join(' · '))
 const matches = computed(() => {
   const q = query.value.trim().toLowerCase()
   return q ? props.services.filter((s) => s.service.toLowerCase().includes(q)) : props.services
@@ -95,9 +98,7 @@ onBeforeUnmount(() => {
             >{{ appInitials(service) }}</span>
             <Icon v-else name="grid" class="h-4 w-4 shrink-0 text-ink-2" />
             <span class="truncate text-sm font-semibold">{{ service || 'All applications' }}</span>
-            <span v-if="service" class="tag hidden shrink-0 md:inline-flex">
-              {{ LANGUAGE }}<template v-if="current?.framework"> · {{ frameworkLabel(current.framework) }}</template>
-            </span>
+            <span v-if="service && stack" class="tag hidden shrink-0 md:inline-flex">{{ stack }}</span>
             <Icon name="chevron-down" class="h-4 w-4 shrink-0 text-ink-2" />
           </button>
 

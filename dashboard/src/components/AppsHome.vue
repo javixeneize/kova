@@ -5,7 +5,6 @@ import FilterMenu from './FilterMenu.vue'
 import Icon from './Icon.vue'
 import StatTile from './StatTile.vue'
 import {
-  LANGUAGE,
   attackBoxes,
   exploitedAttacks,
   severityBoxes,
@@ -16,6 +15,7 @@ import {
   appInitials,
   compact,
   frameworkLabel,
+  languageOf,
   rule,
 } from '../format'
 
@@ -70,7 +70,7 @@ const enriched = computed(() =>
 // attacks, the worst way an attack on it ended.
 const filters = reactive({ language: '', framework: '', severity: '', attacks: '' })
 const activeFilters = computed(() => Object.values(filters).filter(Boolean).length)
-const languageKey = (app) => (app.language || LANGUAGE).toLowerCase()
+const languageKey = (app) => (languageOf(app) || 'Other').toLowerCase()
 
 function clearFilters() {
   for (const key of Object.keys(filters)) filters[key] = ''
@@ -87,7 +87,7 @@ function matches(app, skip = '') {
 
 const languageOptions = computed(() => {
   const pool = enriched.value.filter((a) => matches(a, 'language'))
-  const labels = new Map(enriched.value.map((a) => [languageKey(a), a.language || LANGUAGE]))
+  const labels = new Map(enriched.value.map((a) => [languageKey(a), languageOf(a) || 'Other']))
   return [...labels]
     .sort(([, a], [, b]) => a.localeCompare(b))
     .map(([key, label]) => ({ value: key, label, count: pool.filter((a) => languageKey(a) === key).length }))
@@ -240,7 +240,7 @@ async function copyCommand() {
       <img src="/kova-icon.png" alt="Kova" class="brand-logo mx-auto h-14 w-14 rounded-2xl" />
       <h2 class="mt-4 text-lg font-semibold">No applications yet</h2>
       <p class="mx-auto mt-1.5 max-w-md text-sm text-ink-2">
-        Run any Flask, Django, FastAPI, or WSGI app with the Kova agent. Once requests arrive, its card will show up here.
+        Run your app with the Kova agent: its card shows up here as soon as requests arrive.
       </p>
       <div class="mx-auto mt-6 flex max-w-2xl items-center gap-2 rounded-2xl bg-[var(--code-bg)] py-2.5 pl-4 pr-2.5 text-left">
         <code class="min-w-0 flex-1 truncate font-mono text-xs text-[var(--code-ink)]">{{ command }}</code>
@@ -273,7 +273,7 @@ async function copyCommand() {
               {{ app.service }}
             </h3>
             <div class="mt-1 flex items-center gap-1.5 overflow-hidden text-xs text-ink-2">
-              <span class="tag shrink-0">{{ LANGUAGE }}</span>
+              <span v-if="languageOf(app)" class="tag shrink-0">{{ languageOf(app) }}</span>
               <span v-if="app.fw" class="tag shrink-0">{{ app.fw }}</span>
               <span v-if="app.last_seen" class="truncate text-[11px] text-muted" :title="`Active ${ago(app.last_seen, now)}`">
                 {{ ago(app.last_seen, now) }}

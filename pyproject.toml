@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kova"
 version = "0.1.0"
-description = "IAST and RASP for Python web apps: finds vulnerabilities from inside the running app and stops attacks, without changing its code"
+description = "IAST and RASP for web apps: finds vulnerabilities from inside the running app and stops attacks, without changing its code"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = []

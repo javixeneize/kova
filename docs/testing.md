@@ -1,10 +1,10 @@
-# Testing Kova
+# 🧪 Testing Kova
 
-Two ways: try it by hand with the demo apps, and run the test suite.
+Two ways to kick the tyres: attack the demo apps yourself, or let the test suite do it. 🥊
 
-## Trying it by hand
+## 🕹️ Try it by hand
 
-### 1. Start a collector
+### 1️⃣ Start a collector
 
 ```sh
 kova-server
@@ -13,7 +13,7 @@ kova-server
 Open http://localhost:8800. To keep your trials apart from other data, give it a database of its own:
 `kova-server --db /tmp/kova-try.db`.
 
-### 2. Run the demo apps through the agent
+### 2️⃣ Run the demo apps through the agent
 
 `tests/fixtures` has small apps with bugs of each kind. Most send their requests through the
 framework's test client, so they need no server and no port: each argument is one request, and the
@@ -55,7 +55,7 @@ kova --collector http://localhost:8800 --service data-demo -- python tests/fixtu
   '{"method": "POST", "path": "/mongo/login", "json": {"user": "admin", "password": {"$ne": null}}}'
 ```
 
-### 3. Or with a real server
+### 3️⃣ Or with a real server
 
 Start the FastAPI demo with the agent:
 
@@ -75,7 +75,7 @@ curl -G 'http://localhost:8000/echo' --data-urlencode 'msg=hi; id'      # attack
 
 The Django demo runs the same way: `python -m uvicorn tests.fixtures.django_app:application`.
 
-### 4. Block the attacks
+### 4️⃣ Block the attacks
 
 Add `--mode block` and send the same requests: the harmless ones still get a 200, the attacks a 403.
 In the dashboard, those attacks move from Exploited to Blocked.
@@ -85,7 +85,7 @@ kova --mode block --collector http://localhost:8800 --service rules-demo -- pyth
   'GET /file?name=hello.txt' 'GET /file?name=../secret.txt'
 ```
 
-### 5. What to look for in the dashboard
+### 5️⃣ What to look for in the dashboard
 
 - **Applications**: one card per demo app, with its open vulnerabilities and its attacks.
 - **Vulnerabilities**: one row per bug, with the attacks on it in the Attacks column. A bug you sent
@@ -96,7 +96,7 @@ kova --mode block --collector http://localhost:8800 --service rules-demo -- pyth
 - **Triage**: mark a vulnerability as a false positive, and its attacks leave the Attacks page and
   every count.
 
-### With iast-demo
+### 🎁 Bonus: iast-demo
 
 [iast-demo](https://github.com/javixeneize/iast-demo) is a vulnerable Flask app. From its folder,
 `examples/drive_demo.py` sends it a few requests, harmless and not:
@@ -105,7 +105,7 @@ kova --mode block --collector http://localhost:8800 --service rules-demo -- pyth
 kova --collector http://localhost:8800 --service iast-demo -- python /path/to/kova/examples/drive_demo.py
 ```
 
-## The test suite
+## ✅ The test suite
 
 ```sh
 python -m unittest discover -s tests -t .
@@ -140,7 +140,7 @@ The tests that need something not installed are skipped:
 | `test_server.py` | the collector: the API, the counts, triage, attacks and migrations |
 | `test_regressions.py` | bugs that were fixed, so they stay fixed |
 
-## The dashboard
+## 🖥️ The dashboard
 
 The dashboard has no test suite of its own. Before committing a change to it:
 

@@ -127,9 +127,14 @@ export function appInitials(name) {
   return String(name || 'AP').slice(0, 2).toUpperCase()
 }
 
-// Kova's agent runs inside Python apps, so every app that reports to it is a Python app; the
-// framework says which kind.
-export const LANGUAGE = 'Python'
+// The language an app is written in: what its agent says, else the language of the framework it
+// reported. Unknown (an app with routes and no framework, say) is an empty string.
+const FRAMEWORK_LANGUAGE = {
+  flask: 'Python', django: 'Python', starlette: 'Python', fastapi: 'Python', wsgi: 'Python', asgi: 'Python',
+}
+export function languageOf(app) {
+  return app?.language || FRAMEWORK_LANGUAGE[String(app?.framework || '').toLowerCase()] || ''
+}
 
 // The row of boxes in a tile, the same on the home and on an app: the total first, then its parts.
 export function severityBoxes(counts, total) {

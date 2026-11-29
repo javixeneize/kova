@@ -6,13 +6,13 @@ import Icon from './Icon.vue'
 import SeverityChip from './SeverityChip.vue'
 import StatTile from './StatTile.vue'
 import {
-  LANGUAGE,
   attackBoxes,
   severityBoxes,
   appAvatarClass,
   appInitials,
   compact,
   frameworkLabel,
+  languageOf,
   methodClass,
   rule,
 } from '../format'
@@ -62,7 +62,7 @@ const surfaceHint = computed(() => {
       >{{ appInitials(service) }}</span>
       <div class="flex min-w-0 items-center gap-2">
         <h1 class="truncate text-2xl font-semibold tracking-tight">{{ service }}</h1>
-        <span class="tag shrink-0">{{ LANGUAGE }}</span>
+        <span v-if="languageOf(app)" class="tag shrink-0">{{ languageOf(app) }}</span>
         <span v-if="app?.framework" class="tag shrink-0">{{ frameworkLabel(app.framework) }}</span>
       </div>
     </section>

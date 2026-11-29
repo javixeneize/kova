@@ -1,12 +1,12 @@
-# The agent
+# 🔌 The Python agent
 
-The agent runs inside your app's Python process. You start it from outside: the app's code does not
-change. It works with Flask, Django, Starlette and FastAPI, and with any other WSGI app through a
-middleware.
+Kova reaches your apps through agents, and this is the one for Python apps. It lives inside the app's
+process, and you start it from the outside, so the app's code doesn't change a bit. It speaks Flask,
+Django, Starlette and FastAPI out of the box, and any other WSGI app through a middleware. 🐍
 
-## Starting it
+## 🚀 Starting it
 
-### With the `kova` launcher
+### The `kova` launcher
 
 Install Kova (`pip install -e .` from this repository; add `[server]` to get the collector too), then
 put `kova` in front of the command that starts your app. Everything after `--` is your command, run
@@ -89,7 +89,7 @@ app = IastMiddleware(app)
 
 The response checks (redirects, cookies, reflected XSS) need one of the four framework integrations.
 
-## Report and block mode
+## 🛡️ Report and block mode
 
 In **report** mode, the default, the agent only reports: every request runs as it would without it.
 
@@ -98,7 +98,7 @@ gets a 403 (in Flask, Django, Starlette and FastAPI). Vulnerable code reached by
 never blocked. An app that catches every exception (`except Exception`) also catches the block; the
 dangerous call still does not run.
 
-## In CI
+## 🤖 In CI
 
 Run your integration tests with the agent, and fail the build on serious findings:
 
@@ -115,7 +115,7 @@ To send a findings file to a collector later:
 python -m iast_agent.upload iast-findings.jsonl --collector http://localhost:8800 --token "$IAST_TOKEN"
 ```
 
-## Settings
+## ⚙️ Settings
 
 The launcher's options set these variables; without the launcher, set them yourself.
 
@@ -132,7 +132,7 @@ The launcher's options set these variables; without the launcher, set them yours
 | `IAST_DEBUG` | off | print the agent's own errors |
 | `IAST_ENABLED` | on | `0` turns the agent off |
 
-## What it covers
+## 🧩 What it covers
 
 - **Frameworks**: Flask, Django (WSGI and ASGI), Starlette and FastAPI, and any WSGI app through
   `IastMiddleware`.
@@ -179,7 +179,7 @@ Some details:
   reported either.
 - Values from cookies and from sensitive headers are redacted in what the agent sends.
 
-## Limits
+## 🚧 Known limits
 
 - No taint propagation: a value that the app transforms (decoding, splitting, hashing) is lost,
   apart from pickles in base64 or hex, and a sanitizer such as `shlex.quote` is not recognised for
@@ -195,5 +195,3 @@ Some details:
   cannot see it.
 - The `re` hook runs on every regular expression call during a request. If an app leans on them
   heavily, `IAST_DISABLE=regex-injection` leaves the hook out.
-- Python apps only.
-- Meant for development, test and QA environments, not for production yet.

@@ -1,11 +1,12 @@
-# How Kova works
+# 🧠 How Kova works
 
-Kova has three parts: an **agent** that runs inside each app, a **collector** that keeps what the
-agents report, and a **dashboard** on top of the collector.
+Kova has three parts: **agents** that live inside your apps, a **collector** that keeps what they
+report, and a **dashboard** on top. This is everything that happens between a request coming in and a
+red row showing up in the dashboard. 🔴
 
 ```text
 ┌──────────────────────────────┐         ┌──────────────────────────┐
-│ your app's Python process    │         │ collector (kova-server)  │
+│ your app's process           │         │ collector (kova-server)  │
 │                              │  HTTP   │                          │
 │  app code ──▶ dangerous call │ ──────▶ │  API ──▶ SQLite (iast.db)│
 │        ▲          │          │         │   │                      │
@@ -14,9 +15,12 @@ agents report, and a **dashboard** on top of the collector.
 └──────────────────────────────┘         └──────────────────────────┘
 ```
 
-## The agent
+## 🔌 The agent
 
-### Getting in without changing the app
+This is how the Python agent does it. An agent for any other stack follows the same steps and reports
+to the same collector, through the same API.
+
+### 🚪 Getting in without changing the app
 
 `kova` runs your command with the agent's `bootstrap` folder first on `PYTHONPATH`. Python imports
 any `sitecustomize` module it finds when it starts, so `iast_agent/bootstrap/sitecustomize.py` runs
@@ -32,7 +36,7 @@ connections and cursors instead.
 
 If the agent itself fails, the original call goes ahead: the agent must never break the app.
 
-### A context per request
+### 📨 A context per request
 
 The framework integration (Flask, Django, Starlette and FastAPI, plus a WSGI middleware for the
 rest) opens a context for each request with its values: the query string, path parameters, form
@@ -40,7 +44,7 @@ fields, JSON, an XML body, cookies and headers. The agent never reads the body i
 behaves the same: Flask's body is used only if the app parsed it, Django's only if the app read it,
 and Starlette and FastAPI give the agent a copy while the app reads it.
 
-### At each dangerous call: vulnerable or attack
+### 🎯 At each dangerous call: vulnerable or attack
 
 When the app is about to run a sink, the agent looks for the request's values in what is about to
 run (the SQL, the command, the path, the URL, the code, the template...) and checks how each sits
@@ -68,7 +72,7 @@ own frontend sends file paths is vulnerable, but those requests are no attack.
 When the view has answered, the agent also checks the response: where a redirect goes, the cookies it
 sets, and request input with markup that comes back unescaped in HTML.
 
-### What the agent sends
+### 📤 What the agent sends
 
 Everything goes to the collector from a background thread, so the app never waits for it:
 
@@ -82,7 +86,7 @@ Everything goes to the collector from a background thread, so the app never wait
 The agent also appends its findings to a JSON lines file (`iast-findings.jsonl` by default), and the
 `kova` launcher turns it into SARIF when the command ends.
 
-## The collector
+## 🗄️ The collector
 
 `kova-server` is a Flask app that stores what agents send in one SQLite file (`iast.db` by default):
 
@@ -95,7 +99,7 @@ The agent also appends its findings to a JSON lines file (`iast-findings.jsonl` 
 
 A database from an older version is migrated when the collector starts.
 
-### Vulnerabilities and attacks
+### ⚖️ Vulnerabilities and attacks
 
 The dashboard shows two things, counted differently.
 
@@ -126,7 +130,7 @@ on the vulnerability, and its attacks follow it:
 
 Every status change is logged as a note on the finding, with the reason you give.
 
-### Severity
+### 🌡️ Severity
 
 A finding is as serious as its rule, whether an attack was seen or not:
 
@@ -136,13 +140,13 @@ A finding is as serious as its rule, whether an attack was seen or not:
 | High | path traversal, reflected XSS, regex injection |
 | Medium | argument injection, open redirect, weak hash, insecure cookie |
 
-### Coverage
+### 🗺️ Coverage
 
 The agent only checks code that a request reaches. The routes and their request counts tell which
 endpoints requests have run and which never ran: those are code your tests have not exercised, and
 Kova has not checked them yet.
 
-## The dashboard
+## 📊 The dashboard
 
 The dashboard is a Vue app that the collector serves from `iast_server/static`. It hears of new
 reports through server-sent events (`/api/stream`) and updates as they happen; if the stream drops,

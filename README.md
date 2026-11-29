@@ -1,59 +1,54 @@
-# Kova
+<p align="center">
+  <img src="dashboard/public/kova-icon.png" alt="Kova" width="120" height="120">
+</p>
 
-Kova finds vulnerabilities in Python web apps from inside the running app, and stops the attacks on
-them. It is IAST and RASP that you inject from outside: the app's code does not change.
+<h1 align="center">Kova</h1>
 
-While the app serves requests (your tests, QA, a scanner), Kova's agent watches where each
-request's values end up. When one reaches a dangerous call (an SQL, MongoDB or LDAP query, an OS
-command, a file path, an outgoing URL, `eval`, a template, a pickle, an XML parser...), it tells you
-which of two things happened:
+<p align="center">
+  <strong>Find the flaws. Stop the attacks.</strong><br>
+  Security that lives inside your app: it watches every request, points at the code an attacker
+  could abuse, and shuts the door on the attacks that try.
+</p>
 
-- **Vulnerable**: the code put the request's value there unsafely, but this value was harmless.
-- **Attack**: the value carried a payload that changed what runs. In block mode the agent stops it
-  before the call runs, and the request gets a 403.
+<p align="center">
+  <img alt="IAST: find the flaws" src="https://img.shields.io/badge/IAST-find%20the%20flaws-6b5bff?style=for-the-badge">
+  <img alt="RASP: stop the attacks" src="https://img.shields.io/badge/RASP-stop%20the%20attacks-22d3ee?style=for-the-badge">
+  <img alt="Code changes: zero" src="https://img.shields.io/badge/code%20changes-zero-34d399?style=for-the-badge">
+</p>
 
-The agents report to a collector, whose dashboard shows every app, its open vulnerabilities, the
-attacks on it, and which of its endpoints requests have run.
+<p align="center">
+  <img src="docs/images/applications.png" alt="Kova's home: every app, its open vulnerabilities and the attacks on it" width="900">
+</p>
 
-## The pieces
+## ✨ Why Kova
 
-| | What it does | Code |
-|---|---|---|
-| **Agent** | Runs inside your app's Python process. It hooks the dangerous calls, checks each request's values against them, reports what it finds and, in block mode, stops attacks. | `iast_agent/` |
-| **Collector** | A small Flask server. It keeps what the agents send in SQLite, and serves the API and the dashboard. | `iast_server/` |
-| **Dashboard** | The web UI: applications, vulnerabilities, attacks, endpoints, a map of them and a live feed. | `dashboard/` (Vue), built into `iast_server/static` |
+- 🔍 **It sees what really runs.** No guessing from source code: Kova checks the actual SQL, command,
+  file path or URL your app is about to run, with the request's values already in it.
+- 🎯 **Flaw or attack, told apart.** A harmless value in unsafe code is a vulnerability to fix. A
+  payload that changes what runs is an attack, and in block mode it never gets to run.
+- 🧩 **Zero code changes.** Put `kova` in front of the command that starts your app. That's the whole
+  setup.
+- 📊 **Everything in one place.** Every app, its open vulnerabilities, the attacks on it, which
+  endpoints your tests really ran, and a live feed of it all.
+- 🧹 **Numbers you can trust.** A vulnerability counts once, attacks are a history, and the triage
+  you do on the code applies to its attacks.
 
-```text
-your app + agent ── findings, attacks, routes, request counts ──▶ collector (SQLite) ──▶ dashboard
-```
+## ⚡ Quick start
 
-## Quick start
-
-You need Python 3.9 or later. Node is only needed to work on the dashboard.
-
-**1. Install** Kova with the collector, from this folder:
-
-```sh
-pip install -e ".[server]"
-```
-
-**2. Start the collector**, which also serves the dashboard:
+Two minutes, from this folder (you need Python 3.9 or later):
 
 ```sh
-kova-server
+pip install -e ".[server]"     # 1. install Kova
+kova-server                    # 2. start the collector and its dashboard: http://localhost:8800
 ```
 
-Open http://localhost:8800. It stays empty until an agent reports.
-
-**3. Run an app with the agent.** Here, a demo app from the tests. It sends two requests through its
-own test client: one that picks a file name, and one that climbs out of its folder.
+**3.** Run a demo app with the agent. It sends two requests: one picks a file, the other tries to
+climb out of its folder.
 
 ```sh
 kova --collector http://localhost:8800 --service rules-demo -- \
   python tests/fixtures/rules_app.py "GET /file?name=hello.txt" "GET /file?name=../secret.txt"
 ```
-
-The agent prints each finding as it happens, and a summary when the app ends:
 
 ```text
 [kova] 2 finding(s). SARIF: iast-findings.sarif
@@ -61,63 +56,105 @@ The agent prints each finding as it happens, and a summary when the app ends:
   HIGH     path-traversal (attack) at tests/fixtures/rules_app.py:36: query 'name' reached open
 ```
 
-**4. Open the dashboard.** `rules-demo` has one open vulnerability, a path traversal in `GET /file`,
-and one attack on it that got through.
+**4.** Open the dashboard: `rules-demo` has a path traversal in `GET /file`, and an attack on it that
+got through. 💥
 
-**5. Block the attack.** Run it again in block mode. The attack gets a 403, and the dashboard counts
-it as blocked:
+**5.** Raise the shield and try again. The attack now gets a 403, and the dashboard counts it as
+blocked. 🛡️
 
 ```sh
 kova --mode block --collector http://localhost:8800 --service rules-demo -- \
   python tests/fixtures/rules_app.py "GET /file?name=../secret.txt"
 ```
 
-For your own app, put `kova --collector http://localhost:8800 --service <name> --` in front of the
-command that starts it, then use the app, or run your tests or a scanner against it:
+**Your own app?** Same trick: `kova` in front of whatever starts it, then use the app, run your tests
+or point a scanner at it.
 
 ```sh
-kova --collector http://localhost:8800 --service shop -- python app.py
 kova --collector http://localhost:8800 --service shop -- python -m uvicorn main:app --port 8000
-kova --collector http://localhost:8800 --service shop --mode block -- gunicorn app:app
 ```
 
-[docs/testing.md](docs/testing.md) has more demo apps and attacks to try.
+👉 [docs/testing.md](docs/testing.md) has every rule to try, a real server with `curl`, and more.
 
-## Documentation
+## 🖼️ A look around
 
-- [How it works](docs/how-it-works.md): the agent, the collector, and how Kova counts
-  vulnerabilities and attacks.
-- [The agent](docs/agent.md): every way to start it, its settings, the frameworks and libraries it
-  covers, what it detects, and its limits.
-- [The collector and the dashboard](docs/dashboard.md): starting the collector, its options and
-  security, what each page shows, triage, export, and the API.
-- [Testing](docs/testing.md): trying Kova with the demo apps, running the test suite, and working on
-  the dashboard.
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/overview.png" alt="An app's overview"><br><sub><b>Overview.</b> An app at a glance: its open vulnerabilities, its attacks over time, and what to fix first.</sub></td>
+    <td width="50%"><img src="docs/images/vulnerabilities.png" alt="The vulnerabilities table"><br><sub><b>Vulnerabilities.</b> One row per weakness, with the attacks on it, ready to triage.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/vulnerability.png" alt="A vulnerability's detail"><br><sub><b>The detail.</b> Input, code and dangerous call; what reached it, highlighted; and how to fix it.</sub></td>
+    <td><img src="docs/images/attacks.png" alt="The attack history"><br><sub><b>Attacks.</b> The history: every attack vector, blocked or exploited.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/endpoints.png" alt="The endpoints table"><br><sub><b>Endpoints.</b> Every route, the requests it got, and the ones your tests never ran.</sub></td>
+    <td><img src="docs/images/map.png" alt="The map of endpoints and dangerous calls"><br><sub><b>Map.</b> Which endpoints reach which dangerous calls, coloured by what happened.</sub></td>
+  </tr>
+</table>
 
-## Project layout
+## 🧠 How it works, in 30 seconds
 
 ```text
-iast_agent/        the agent
+ request ──▶ your app + agent ──▶ db.execute("… WHERE name = 'alice'")         ⚠️ vulnerable: fix it
+                              ──▶ db.execute("… WHERE name = '' OR '1'='1'")  🚫 attack: blocked, 403
+                    │
+                    └── findings · attacks · routes · request counts ──▶ collector ──▶ dashboard
+```
+
+1. The **agent** gets into the app's process when it starts: no code changes.
+2. For every request, it remembers the values that came in: query, form, JSON, headers, cookies...
+3. Right before a dangerous call (SQL, MongoDB, LDAP, a command, a file, a URL, `eval`, a template, a
+   pickle...), it looks for those values in what is about to run, and checks whether they changed it.
+4. It reports to the **collector**, which keeps it all and serves the **dashboard**.
+
+The full story is in [docs/how-it-works.md](docs/how-it-works.md).
+
+## 🛡️ What it catches
+
+SQL, NoSQL and LDAP injection · command and argument injection · path traversal · SSRF · code
+injection · template injection (SSTI) · insecure deserialization · XXE · ReDoS · reflected XSS ·
+open redirects · weak hashing · insecure cookies
+
+Each one, with what counts as an attack: [docs/agent.md](docs/agent.md#what-it-detects).
+
+## 🔌 Agents
+
+Kova reaches your apps through agents, and they all talk to the same collector and dashboard. The
+**Python agent** is ready today: Flask, Django, FastAPI and Starlette, any WSGI app, and the database,
+LDAP, XML and HTTP libraries they use. [docs/agent.md](docs/agent.md) tells you how to start it
+anywhere: a terminal, Docker, Kubernetes or CI.
+
+## 📚 Docs
+
+| | |
+|---|---|
+| 🧠 [How it works](docs/how-it-works.md) | the agent, the collector, and how vulnerabilities and attacks are counted |
+| 🔌 [The agent](docs/agent.md) | every way to start it, its settings, what it covers and what it detects |
+| 📊 [The dashboard](docs/dashboard.md) | starting the collector, every page, triage, export, and the API |
+| 🧪 [Testing](docs/testing.md) | demo apps to attack, the test suite, and working on the dashboard |
+
+## 🗂️ Project layout
+
+```text
+iast_agent/        the Python agent
   bootstrap/       sitecustomize.py, which loads the agent when Python starts
   detection/       how a value sits in SQL, a command, a path, a URL...: vulnerable or attack
   sinks/           the hooks on the dangerous calls
   frameworks/      the Flask, Django, Starlette and FastAPI integrations
 iast_server/       the collector: Flask app, SQLite store and API
-  static/          the built dashboard, committed so the collector runs without Node
+  static/          the built dashboard, so the collector runs without Node
 dashboard/         the dashboard's source (Vue 3, Vite, Tailwind)
 tests/             the test suite; tests/fixtures has the demo apps
+docs/              the documentation and its screenshots
 examples/          a script that drives the iast-demo app
-docs/              the documentation
 ```
 
-The Python packages keep their first names, `iast_agent` and `iast_server`; the commands are `kova`
-and `kova-server`.
+The commands are `kova` and `kova-server`; the Python packages keep their first names, `iast_agent`
+and `iast_server`.
 
-## Status
+---
 
-Kova is meant for development, test and QA environments, not for production yet. The dashboard has
-no users or login: on a shared server, put it behind your SSO proxy (see
-[security](docs/dashboard.md#security)).
-
-It grew out of [iast-demo](https://github.com/javixeneize/iast-demo) and keeps its idea: a context per
-request, patched sinks, and matching the request's values instead of propagating taint.
+<p align="center"><sub>Kova grew out of <a href="https://github.com/javixeneize/iast-demo">iast-demo</a>,
+and kept its best idea: match the request's values at the dangerous call, instead of tracking taint
+through the whole app.</sub></p>

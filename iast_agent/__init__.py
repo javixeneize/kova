@@ -1,4 +1,4 @@
-"""Kova's agent: IAST and RASP for Python web apps, injected without changing the app's code.
+"""Kova's Python agent: IAST and RASP inside the app, injected without changing its code.
 
     kova python app.py                                    # launcher
     PYTHONPATH=<this package>/bootstrap python app.py     # environment only
