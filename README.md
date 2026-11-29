@@ -6,8 +6,12 @@
 
 <h3 align="center">Find the flaws. Stop the attacks.</h3>
 
-Kova lives inside your app. It watches every request, points at the code an attacker could abuse, and
-shuts the door on the attacks that try.
+Kova does **IAST** and **RASP** in one agent that lives inside your app:
+
+- 🔍 **IAST** (Interactive Application Security Testing): while the app serves requests, it points at
+  the code an attacker could abuse.
+- 🛡️ **RASP** (Runtime Application Self-Protection): it shuts the door on the attacks that try, before
+  the dangerous call runs.
 
 <p align="center">
   <img src="docs/images/applications.png" alt="Kova's home: every app, its open vulnerabilities and the attacks on it" width="900">

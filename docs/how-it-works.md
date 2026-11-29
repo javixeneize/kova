@@ -1,6 +1,9 @@
 # 🧠 How Kova works
 
-Kova has three parts: **agents** that live inside your apps, a **collector** that keeps what they
+Kova does two jobs at once: **IAST** finds the vulnerabilities in your running app, and **RASP** blocks
+the attacks on them.
+
+It has three parts: **agents** that live inside your apps, a **collector** that keeps what they
 report, and a **dashboard** on top. This is everything that happens between a request coming in and a
 red row showing up in the dashboard. 🔴
 
