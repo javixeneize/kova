@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import Icon from './Icon.vue'
-import { compact, methodClass, origin, rule } from '../format'
+import { attemptsOf, compact, methodClass, origin, rule } from '../format'
 
 // The app's attack surface in one picture: every endpoint on the left, every sink its requests
 // reached on the right (grouped by kind), and one line per rule that joined them, coloured by what
@@ -72,7 +72,7 @@ const tracked = computed(() => props.map?.stats?.executed != null)
 
 function epState(ep) {
   const open = (ep.findings || []).filter((f) => f.status === 'open')
-  if (open.some((f) => f.kind === 'exploit' && !f.blocked)) return 'exploited'
+  if (open.some((f) => f.kind === 'exploit' && attemptsOf(f).exploited)) return 'exploited'
   if (open.some((f) => f.kind === 'exploit')) return 'blocked'
   if (open.length) return 'vulnerable'
   if (tracked.value && !ep.executed) return 'not-run'
@@ -81,7 +81,7 @@ function epState(ep) {
 
 function linkState(edge) {
   if (edge.status !== 'open') return 'closed'
-  if (edge.kind === 'exploit') return edge.blocked ? 'blocked' : 'exploited'
+  if (edge.kind === 'exploit') return attemptsOf(edge).exploited ? 'exploited' : 'blocked'
   return 'vulnerable'
 }
 

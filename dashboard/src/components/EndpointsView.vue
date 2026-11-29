@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import AttackCount from './AttackCount.vue'
 import Icon from './Icon.vue'
 import { SEVERITIES, SEVERITY, ago, compact, endpointAttacks, exactDate, methodClass } from '../format'
 
@@ -191,16 +192,7 @@ function open(ep) {
               <span v-else class="text-muted">—</span>
             </td>
             <td class="whitespace-nowrap px-3 py-3 text-xs font-medium tabular-nums">
-              <template v-if="attacksOn(ep).total">
-                <span v-if="attacksOn(ep).exploited" class="inline-flex items-center gap-1 text-critical">
-                  <Icon name="bolt" class="h-3.5 w-3.5" />{{ compact(attacksOn(ep).exploited) }} exploited
-                </span>
-                <span v-if="attacksOn(ep).exploited && attacksOn(ep).blocked" class="mx-1.5 text-muted" aria-hidden="true">·</span>
-                <span v-if="attacksOn(ep).blocked" class="inline-flex items-center gap-1 text-good">
-                  <Icon name="shield-check" class="h-3.5 w-3.5" />{{ compact(attacksOn(ep).blocked) }} blocked
-                </span>
-              </template>
-              <span v-else class="font-normal text-muted">—</span>
+              <AttackCount :exploited="attacksOn(ep).exploited" :blocked="attacksOn(ep).blocked" />
             </td>
             <td class="hidden whitespace-nowrap py-3 pl-3 pr-5 text-xs tabular-nums text-ink-2 md:table-cell"
               :title="lastExercised(ep) ? exactDate(lastExercised(ep)) : undefined">

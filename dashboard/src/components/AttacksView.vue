@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import FindingsTable from './FindingsTable.vue'
 import Icon from './Icon.vue'
-import { SEVERITIES, rule } from '../format'
+import { SEVERITIES, attemptsOf, rule } from '../format'
 
 // The attack history: every attack vector, as a table like the vulnerabilities one, read by when
 // it was last tried. Filtered and sorted here, since the collector sends them all at once. There
@@ -63,8 +63,9 @@ const rows = computed(() => {
   const span = (WINDOWS.find(([k]) => k === windowKey.value)?.[2] || 0) * 1000
   const list = props.attacks.filter((a) => {
     if (span && props.now - Date.parse(a.last_seen) > span) return false
-    if (outcome.value === 'blocked' && !a.blocked) return false
-    if (outcome.value === 'exploited' && a.blocked) return false
+    // An attack that went both ways shows under both.
+    if (outcome.value === 'blocked' && !attemptsOf(a).blocked) return false
+    if (outcome.value === 'exploited' && !attemptsOf(a).exploited) return false
     if (q) {
       const hay = `${a.service} ${a.method} ${a.path} ${a.rule} ${rule(a.rule).label} ${a.sink} ${a.source_name} ${a.source_value}`
       if (!hay.toLowerCase().includes(q)) return false

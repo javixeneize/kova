@@ -9,6 +9,8 @@ import {
   ago,
   appAvatarClass,
   appInitials,
+  attacksOnVulnerability,
+  attemptsOf,
   compact,
   cweUrl,
   exactDate,
@@ -59,17 +61,21 @@ watch(() => props.finding?.id, () => {
 // Another finding, or the same one told the other way, starts at the top.
 watch(() => [props.finding?.id, asAttack.value], () => body.value?.scrollTo?.({ top: 0 }))
 
-// How the attempts ended. The events say it per attempt; before they load, the finding's flag does.
+// How the attempts ended, all of them: blocked, run with the payload, or some of each.
 const outcome = computed(() => {
-  const list = events.value
-  const blocked = list.length ? list.filter((e) => e.blocked).length : f.value.blocked ? 1 : 0
-  const total = list.length || 1
-  if (blocked === total) {
-    return { tone: 'tone-good', icon: 'shield-check', label: 'Attack blocked' }
-  }
+  const { blocked, total } = attemptsOf(f.value)
+  if (blocked === total) return { tone: 'tone-good', icon: 'shield-check', label: 'Attack blocked' }
   if (blocked === 0) return { tone: 'tone-critical', icon: 'bolt', label: 'Exploited' }
-  return { tone: 'tone-serious', icon: 'bolt', label: `Blocked ${blocked} of the last ${total} attempts` }
+  return { tone: 'tone-critical', icon: 'bolt', label: `Exploited ${compact(total - blocked)} of ${compact(total)} attempts` }
 })
+
+// "blocked", "exploited", or both with their counts when an attack went both ways.
+function endedAs(attack) {
+  const { blocked, exploited } = attemptsOf(attack)
+  if (!exploited) return 'blocked'
+  if (!blocked) return 'exploited'
+  return `${compact(exploited)} exploited and ${compact(blocked)} blocked`
+}
 
 // Whether the code behind a vulnerability was attacked, and how that ended: the vulnerability's
 // own attempts when an attack is how it is known, else those of the attack on the same code and
@@ -77,12 +83,16 @@ const outcome = computed(() => {
 const attackState = computed(() => {
   const BLOCKED = { tone: 'tone-good', icon: 'shield-check', label: 'Attacked · blocked' }
   const EXPLOITED = { tone: 'tone-critical', icon: 'bolt', label: 'Exploited' }
-  if (isExploit.value) return f.value.blocked ? BLOCKED : EXPLOITED
-  if (!f.value.related) return f.value.attacks ? (f.value.attacks_blocked ? BLOCKED : EXPLOITED) : null
+  // One attempt that got through is enough to call it exploited.
+  if (isExploit.value) return attemptsOf(f.value).exploited ? EXPLOITED : BLOCKED
+  if (!f.value.related) {
+    const attacks = attacksOnVulnerability(f.value)
+    return attacks.total ? (attacks.exploited ? EXPLOITED : BLOCKED) : null
+  }
   const twins = attacksHere.value.filter((r) => r.status !== 'false_positive'
     && r.source_origin === f.value.source_origin && r.source_name === f.value.source_name)
   if (!twins.length) return null
-  return twins.every((r) => r.blocked) ? BLOCKED : EXPLOITED
+  return twins.some((r) => attemptsOf(r).exploited) ? EXPLOITED : BLOCKED
 })
 
 // Where the sink stands in the flow: an attack that changed it, or code that would let one.
@@ -413,10 +423,11 @@ function pickStatus(status) {
                   <li v-if="isExploit">
                     <button type="button" class="flex w-full items-start gap-2.5 py-2 text-left text-xs transition hover:text-accent-ink"
                       @click="emit('open', { id: f.id, variant: 'attack' })">
-                      <Icon :name="f.blocked ? 'shield-check' : 'bolt'" class="mt-0.5 h-4 w-4 shrink-0" :class="f.blocked ? 'text-good' : 'text-critical'" />
+                      <Icon :name="attemptsOf(f).exploited ? 'bolt' : 'shield-check'" class="mt-0.5 h-4 w-4 shrink-0"
+                        :class="attemptsOf(f).exploited ? 'text-critical' : 'text-good'" />
                       <span class="min-w-0 flex-1">
                         {{ plural(f.occurrences || 1, 'attempt') }} through {{ origin(f.source_origin).toLowerCase() }}
-                        <code class="font-mono">{{ f.source_name }}</code>, last {{ ago(f.last_seen, now) }}
+                        <code class="font-mono">{{ f.source_name }}</code>, {{ endedAs(f) }}, last {{ ago(f.last_seen, now) }}
                       </span>
                       <Icon name="chevron-right" class="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />
                     </button>
@@ -424,10 +435,11 @@ function pickStatus(status) {
                   <li v-for="a in attacksHere" :key="a.id">
                     <button type="button" class="flex w-full items-start gap-2.5 py-2 text-left text-xs transition hover:text-accent-ink"
                       @click="emit('open', { id: a.id, variant: 'attack' })">
-                      <Icon :name="a.blocked ? 'shield-check' : 'bolt'" class="mt-0.5 h-4 w-4 shrink-0" :class="a.blocked ? 'text-good' : 'text-critical'" />
+                      <Icon :name="attemptsOf(a).exploited ? 'bolt' : 'shield-check'" class="mt-0.5 h-4 w-4 shrink-0"
+                        :class="attemptsOf(a).exploited ? 'text-critical' : 'text-good'" />
                       <span class="min-w-0 flex-1">
                         {{ plural(a.occurrences || 1, 'attempt') }} through {{ origin(a.source_origin).toLowerCase() }}
-                        <code class="font-mono">{{ a.source_name }}</code>, {{ a.blocked ? 'blocked' : 'exploited' }},
+                        <code class="font-mono">{{ a.source_name }}</code>, {{ endedAs(a) }},
                         last {{ ago(a.last_seen, now) }}
                       </span>
                       <Icon name="chevron-right" class="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />

@@ -43,7 +43,8 @@ _TRIAGED = ("false_positive", "accepted")  # decisions that carry over to the sa
 #   5 -> counts the requests each discovered route served (routes.hits, routes.last_hit)
 #   6 -> a finding's severity is its rule's, attack seen or not (it used to follow the verdict)
 #   7 -> a whole file path from a request is an attack only when it goes for system files or secrets
-_VERSION = 7
+#   8 -> a finding counts its blocked attempts (blocked_count), not only whether the latest one was
+_VERSION = 8
 _SEVERITY_ORDER = "CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END"
 _STATUS_ORDER = "CASE status WHEN 'open' THEN 0 WHEN 'fixed' THEN 1 WHEN 'accepted' THEN 2 ELSE 3 END"
 _FILTERS = ("service", "severity", "rule", "kind", "status")  # columns that can be filtered on
@@ -112,6 +113,7 @@ CREATE TABLE IF NOT EXISTS findings (
     function TEXT,
     stack TEXT,
     blocked INTEGER NOT NULL DEFAULT 0,
+    blocked_count INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'open',
     occurrences INTEGER NOT NULL DEFAULT 1,
     first_seen TEXT NOT NULL,
@@ -189,6 +191,8 @@ class Store:
                 _unify_severity(conn)
             if version < 7:
                 _reclassify_whole_paths(conn)
+            if version < 8:
+                _count_blocked(conn)
             if version < _VERSION:
                 conn.execute(f"PRAGMA user_version = {_VERSION}")
             conn.execute("DELETE FROM events WHERE at < ?", (time.time() - _EVENT_DAYS * 86400,))
@@ -233,6 +237,7 @@ class Store:
             # A decision taken on the code holds for its new report too.
             if twin is not None and twin["status"] in _TRIAGED:
                 row = {**row, "status": twin["status"]}
+            row = {**row, "blocked_count": row["blocked"]}
             columns = ", ".join(row) + ", first_seen, last_seen"
             marks = ", ".join("?" for _ in row) + ", ?, ?"
             cursor = conn.execute(f"INSERT INTO findings ({columns}) VALUES ({marks})", (*row.values(), now, now))
@@ -242,11 +247,11 @@ class Store:
             conn.execute(
                 """UPDATE findings SET occurrences = occurrences + 1, last_seen = ?, sink_value = ?,
                        source_value = ?, method = ?, path = ?, line = ?, stack = ?, scheme = 2,
-                       blocked = ?,
+                       blocked = ?, blocked_count = blocked_count + ?,
                        status = CASE status WHEN 'fixed' THEN 'open' ELSE status END
                    WHERE id = ?""",
                 (now, row["sink_value"], row["source_value"], row["method"], row["path"], row["line"],
-                 row["stack"], row["blocked"], existing["id"]),
+                 row["stack"], row["blocked"], row["blocked"], existing["id"]),
             )
             finding_id, outcome = existing["id"], "updated"
         # Reported again, the code is not fixed: neither is its twin.
@@ -351,7 +356,8 @@ class Store:
             columns += (
                 f", CASE WHEN kind = 'exploit' THEN occurrences "
                 f"ELSE COALESCE((SELECT t.occurrences {_TWIN_ATTACK}), 0) END AS attacks"
-                f", CASE WHEN kind = 'exploit' THEN blocked ELSE (SELECT t.blocked {_TWIN_ATTACK}) END AS attacks_blocked"
+                f", CASE WHEN kind = 'exploit' THEN blocked_count "
+                f"ELSE COALESCE((SELECT t.blocked_count {_TWIN_ATTACK}), 0) END AS attacks_blocked"
                 f", CASE WHEN kind = 'exploit' THEN id ELSE (SELECT t.id {_TWIN_ATTACK}) END AS attack_id"
                 f", MAX(last_seen, COALESCE((SELECT t.last_seen {_TWIN_ATTACK}), '')) AS seen_last"
                 f", MIN(first_seen, COALESCE((SELECT t.first_seen {_TWIN_ATTACK}), first_seen)) AS seen_first"
@@ -376,7 +382,7 @@ class Store:
                 row["last_seen"] = row.pop("seen_last") or row["last_seen"]
                 row["first_seen"] = row.pop("seen_first") or row["first_seen"]
                 row["attacks"] = int(row["attacks"] or 0)
-                row["attacks_blocked"] = None if row["attacks_blocked"] is None else bool(row["attacks_blocked"])
+                row["attacks_blocked"] = min(row["attacks"], int(row["attacks_blocked"] or 0))  # of `attacks`
         return rows
 
     def get(self, finding_id: int) -> Optional[dict]:
@@ -396,7 +402,7 @@ class Store:
             # The same code seen the other way: the attacks on a vulnerable spot, or the vulnerability
             # behind an attack. Only the verdict differs.
             related = conn.execute(
-                "SELECT id, kind, severity, status, blocked, occurrences, last_seen, source_origin, source_name "
+                "SELECT id, kind, severity, status, blocked, blocked_count, occurrences, last_seen, source_origin, source_name "
                 "FROM findings WHERE service = ? AND rule = ? AND file IS ? AND function IS ? AND sink IS ? "
                 "AND kind != ? ORDER BY last_seen DESC LIMIT 10",
                 (row["service"], row["rule"], row["file"], row["function"], row["sink"], row["kind"]),
@@ -579,7 +585,7 @@ class Store:
                 (service,),
             ).fetchall()
             finding_rows = conn.execute(
-                f"SELECT id, rule, kind, severity, status, blocked, sink, source_origin, source_name, source_value, "
+                f"SELECT id, rule, kind, severity, status, blocked, blocked_count, sink, source_origin, source_name, source_value, "
                 f"method, path, file, line, function, framework, occurrences, message, last_seen "
                 f"FROM findings WHERE service = ? ORDER BY {_SEVERITY_ORDER}, path, method",
                 (service,),
@@ -670,7 +676,8 @@ class Store:
 
             ep["findings"].append({
                 "id": f["id"], "rule": f["rule"], "kind": f["kind"], "severity": f["severity"],
-                "status": f["status"], "blocked": bool(f["blocked"]), "sink": sink_name,
+                "status": f["status"], "blocked": bool(f["blocked"]), "blocked_count": int(f["blocked_count"] or 0),
+                "sink": sink_name,
                 "source_origin": src_origin, "source_name": src_name,
                 "file": f["file"] or "", "line": int(f["line"] or 0),
                 "occurrences": int(f["occurrences"] or 1), "message": f["message"] or "",
@@ -701,7 +708,8 @@ class Store:
                     "method": method, "path": path, "sink": sink_name, "rule": f["rule"],
                     "severity": f["severity"], "kind": f["kind"], "status": f["status"],
                     "blocked": bool(f["blocked"]), "source_origin": src_origin, "source_name": src_name,
-                    "finding_id": f["id"], "occurrences": int(f["occurrences"] or 1), "_rank": cand_rank,
+                    "finding_id": f["id"], "occurrences": int(f["occurrences"] or 1),
+                    "blocked_count": int(f["blocked_count"] or 0), "_rank": cand_rank,
                 }
 
         ep_list = []
@@ -825,7 +833,7 @@ class Store:
                     f"SUM(status = 'open' AND severity = 'medium' AND {_VULN_ROW}) AS medium, "
                     f"SUM(status = 'open' AND severity = 'low' AND {_VULN_ROW}) AS low, "
                     "SUM(status = 'open' AND kind = 'exploit') AS exploits, "
-                    "SUM(status = 'open' AND kind = 'exploit' AND blocked = 0) AS allowed_exploits, "
+                    "SUM(status = 'open' AND kind = 'exploit' AND occurrences > blocked_count) AS allowed_exploits, "
                     "MAX(framework) AS framework "
                     "FROM findings GROUP BY service ORDER BY service"):
                 item = dict(r)
@@ -1090,6 +1098,21 @@ def _reclassify_whole_paths(conn: sqlite3.Connection) -> None:
             "last_seen = MAX(last_seen, ?) WHERE id = ?",
             (status, row["occurrences"], row["first_seen"], row["last_seen"], twin["id"]))
         conn.execute("DELETE FROM findings WHERE id = ?", (row["id"],))
+
+
+def _count_blocked(conn: sqlite3.Connection) -> None:
+    """Version 8: a finding counts its blocked attempts, not only whether the latest one was blocked,
+    so an attack that got through once and was blocked after says both. Findings from before take
+    the count from their events, and the attempts older than those from their latest state."""
+    if "blocked_count" not in {column[1] for column in conn.execute("PRAGMA table_info(findings)")}:
+        conn.execute("ALTER TABLE findings ADD COLUMN blocked_count INTEGER NOT NULL DEFAULT 0")
+    conn.execute(
+        """UPDATE findings SET blocked_count = MIN(occurrences,
+               (SELECT COUNT(*) FROM events e WHERE e.finding_id = findings.id AND e.blocked = 1)
+               + CASE WHEN blocked = 1 THEN MAX(0, occurrences - (SELECT COUNT(*) FROM events e
+                                                                   WHERE e.finding_id = findings.id))
+                      ELSE 0 END)"""
+    )
 
 
 def _add_route_hits(conn: sqlite3.Connection) -> None:

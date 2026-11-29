@@ -11,12 +11,6 @@
 </p>
 
 <p align="center">
-  <img alt="IAST: find the flaws" src="https://img.shields.io/badge/IAST-find%20the%20flaws-6b5bff?style=for-the-badge">
-  <img alt="RASP: stop the attacks" src="https://img.shields.io/badge/RASP-stop%20the%20attacks-22d3ee?style=for-the-badge">
-  <img alt="Code changes: zero" src="https://img.shields.io/badge/code%20changes-zero-34d399?style=for-the-badge">
-</p>
-
-<p align="center">
   <img src="docs/images/applications.png" alt="Kova's home: every app, its open vulnerabilities and the attacks on it" width="900">
 </p>
 
@@ -80,18 +74,12 @@ kova --collector http://localhost:8800 --service shop -- python -m uvicorn main:
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/overview.png" alt="An app's overview"><br><sub><b>Overview.</b> An app at a glance: its open vulnerabilities, its attacks over time, and what to fix first.</sub></td>
-    <td width="50%"><img src="docs/images/vulnerabilities.png" alt="The vulnerabilities table"><br><sub><b>Vulnerabilities.</b> One row per weakness, with the attacks on it, ready to triage.</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/vulnerability.png" alt="A vulnerability's detail"><br><sub><b>The detail.</b> Input, code and dangerous call; what reached it, highlighted; and how to fix it.</sub></td>
-    <td><img src="docs/images/attacks.png" alt="The attack history"><br><sub><b>Attacks.</b> The history: every attack vector, blocked or exploited.</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/endpoints.png" alt="The endpoints table"><br><sub><b>Endpoints.</b> Every route, the requests it got, and the ones your tests never ran.</sub></td>
-    <td><img src="docs/images/map.png" alt="The map of endpoints and dangerous calls"><br><sub><b>Map.</b> Which endpoints reach which dangerous calls, coloured by what happened.</sub></td>
+    <td width="50%"><img src="docs/images/overview.png" alt="An app's overview"><br><sub><b>An app at a glance:</b> its open vulnerabilities, its attacks over time, and what to fix first.</sub></td>
+    <td width="50%"><img src="docs/images/vulnerability.png" alt="A vulnerability's detail"><br><sub><b>One vulnerability:</b> the input, the code and the dangerous call, what reached it, and how to fix it.</sub></td>
   </tr>
 </table>
+
+More of the dashboard, page by page, in [docs/dashboard.md](docs/dashboard.md).
 
 ## 🧠 How it works, in 30 seconds
 
@@ -153,8 +141,3 @@ examples/          a script that drives the iast-demo app
 The commands are `kova` and `kova-server`; the Python packages keep their first names, `iast_agent`
 and `iast_server`.
 
----
-
-<p align="center"><sub>Kova grew out of <a href="https://github.com/javixeneize/iast-demo">iast-demo</a>,
-and kept its best idea: match the request's values at the dangerous call, instead of tracking taint
-through the whole app.</sub></p>

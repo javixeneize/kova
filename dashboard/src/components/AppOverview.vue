@@ -1,12 +1,14 @@
 <script setup>
 import { computed } from 'vue'
 import ActivityChart from './ActivityChart.vue'
+import AttackCount from './AttackCount.vue'
 import CountBoxes from './CountBoxes.vue'
 import Icon from './Icon.vue'
 import SeverityChip from './SeverityChip.vue'
 import StatTile from './StatTile.vue'
 import {
   attackBoxes,
+  attacksOnVulnerability,
   severityBoxes,
   appAvatarClass,
   appInitials,
@@ -134,12 +136,8 @@ const surfaceHint = computed(() => {
                   </span>
                 </td>
                 <td class="overflow-hidden whitespace-nowrap px-2 py-2.5">
-                  <span v-if="f.attacks" class="inline-flex items-center gap-1 text-xs font-medium tabular-nums"
-                    :class="f.attacks_blocked ? 'text-good' : 'text-critical'">
-                    <Icon :name="f.attacks_blocked ? 'shield-check' : 'bolt'" class="h-3.5 w-3.5" />
-                    {{ compact(f.attacks) }} {{ f.attacks_blocked ? 'blocked' : 'exploited' }}
-                  </span>
-                  <span v-else class="text-xs text-muted">—</span>
+                  <AttackCount :exploited="attacksOnVulnerability(f).exploited"
+                    :blocked="attacksOnVulnerability(f).blocked" brief />
                 </td>
                 <td class="hidden py-2.5 pl-2 pr-4 xl:table-cell">
                   <span class="flex min-w-0 items-center gap-1.5">

@@ -1,9 +1,10 @@
 <script setup>
 import { computed } from 'vue'
+import AttackCount from './AttackCount.vue'
 import Icon from './Icon.vue'
 import SeverityChip from './SeverityChip.vue'
 import StatusPill from './StatusPill.vue'
-import { ago, appAvatarClass, appInitials, compact, exactDate, methodClass, rule } from '../format'
+import { ago, appAvatarClass, appInitials, attacksOnVulnerability, attemptsOf, exactDate, methodClass, rule } from '../format'
 
 // One row per vulnerability, or per attack (variant 'attacks'). Every column is a fact to sort on;
 // the detail has the rest.
@@ -50,10 +51,7 @@ const someChecked = computed(
 )
 
 // How a row was attacked: an attack's own attempts, or the attacks on a vulnerability's code.
-function attacksOf(f) {
-  if (isAttacks.value) return { n: f.occurrences || 1, blocked: f.blocked }
-  return f.attacks ? { n: f.attacks, blocked: f.attacks_blocked } : null
-}
+const attacksOf = (f) => (isAttacks.value ? attemptsOf(f) : attacksOnVulnerability(f))
 
 function sortIcon(col) {
   if (props.sort !== col) return 'arrow-up-down'
@@ -143,13 +141,7 @@ const pad = computed(() => (props.dense ? 'py-2' : 'py-3'))
             </div>
           </td>
           <td class="whitespace-nowrap px-3 align-middle" :class="pad">
-            <span v-if="attacksOf(f)" class="inline-flex items-center gap-1 text-xs font-medium tabular-nums"
-              :class="attacksOf(f).blocked ? 'text-good' : 'text-critical'"
-              :title="attacksOf(f).blocked ? 'Every attack was blocked' : 'Attacks ran with their payload'">
-              <Icon :name="attacksOf(f).blocked ? 'shield-check' : 'bolt'" class="h-3.5 w-3.5" />
-              {{ compact(attacksOf(f).n) }} {{ attacksOf(f).blocked ? 'blocked' : 'exploited' }}
-            </span>
-            <span v-else class="text-xs text-muted">—</span>
+            <AttackCount :exploited="attacksOf(f).exploited" :blocked="attacksOf(f).blocked" />
           </td>
           <td class="px-3 align-middle" :class="pad">
             <div class="flex items-center gap-1.5">

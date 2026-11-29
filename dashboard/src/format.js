@@ -159,10 +159,28 @@ export function endpointAttacks(ep) {
   let exploited = 0
   for (const f of ep?.findings || []) {
     if (f.kind !== 'exploit' || f.status === 'false_positive') continue
-    if (f.blocked) blocked += f.occurrences || 1
-    else exploited += f.occurrences || 1
+    const attempts = attemptsOf(f)
+    blocked += attempts.blocked
+    exploited += attempts.exploited
   }
   return { blocked, exploited, total: blocked + exploited }
+}
+
+// How an attack's attempts ended: blocked by the agent, or run with the payload in them. A collector
+// from before the counts says only whether the latest attempt was blocked.
+export function attemptsOf(f) {
+  const total = f?.occurrences || 1
+  const blocked = Math.min(total, f?.blocked_count ?? (f?.blocked ? total : 0))
+  return { total, blocked, exploited: total - blocked }
+}
+
+// The attacks on a row of the vulnerabilities view (`attacks`, of which `attacks_blocked` were
+// blocked). A collector from before the counts says only whether they were blocked.
+export function attacksOnVulnerability(f) {
+  const total = f?.attacks || 0
+  const raw = f?.attacks_blocked
+  const blocked = Math.min(total, typeof raw === 'number' ? raw : raw ? total : 0)
+  return { total, blocked, exploited: total - blocked }
 }
 
 export function attackBoxes({ exploits = 0, blocked = 0, attacks = 0 } = {}) {
@@ -187,7 +205,10 @@ export function frameworkLabel(fw) {
 
 export function toMarkdownIssue(f, guide) {
   const info = rule(f.rule)
-  const kindLabel = f.kind === 'exploit' ? (f.blocked ? 'Confirmed exploit (blocked)' : 'Confirmed exploit') : 'Vulnerable code'
+  const attempts = attemptsOf(f)
+  const ended = !attempts.exploited ? 'blocked' : !attempts.blocked ? 'exploited'
+    : `${attempts.exploited} exploited, ${attempts.blocked} blocked`
+  const kindLabel = f.kind === 'exploit' ? `Attack (${ended})` : 'Vulnerable code'
   const lines = [
     `## [${(f.severity || '').toUpperCase()}] ${info.label} in \`${f.service}\``,
     '',

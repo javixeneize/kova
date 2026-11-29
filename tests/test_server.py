@@ -249,7 +249,7 @@ class Collector(unittest.TestCase):
                    finding(service="other", kind="vulnerable", blocked=False)])
         rows = self.client.get("/api/findings?view=vulnerabilities&services=demo").get_json()
         self.assertEqual([(r["rule"], r["kind"], r["attacks"], r["attacks_blocked"]) for r in rows],
-                         [("sql-injection", "vulnerable", 2, True), ("path-traversal", "exploit", 1, True)])
+                         [("sql-injection", "vulnerable", 2, 2), ("path-traversal", "exploit", 1, 1)])
         attack = next(f for f in self.client.get("/api/findings?kind=exploit&rule=sql-injection").get_json())
         self.assertEqual(rows[0]["attack_id"], attack["id"])
         self.assertEqual(len(self.client.get("/api/findings?services=demo,other").get_json()), 4)
@@ -263,7 +263,7 @@ class Collector(unittest.TestCase):
         # An attack marked a false positive stops counting as the vulnerability's attacks.
         self.client.patch(f"/api/findings/{attack['id']}", json={"status": "false_positive"})
         rows = self.client.get("/api/findings?view=vulnerabilities&services=demo").get_json()
-        self.assertEqual((rows[0]["attacks"], rows[0]["attacks_blocked"], rows[0]["attack_id"]), (0, None, None))
+        self.assertEqual((rows[0]["attacks"], rows[0]["attacks_blocked"], rows[0]["attack_id"]), (0, 0, None))
 
     def test_an_attack_follows_its_vulnerability(self):
         self.post([finding(kind="vulnerable", blocked=False), finding()])
@@ -320,6 +320,38 @@ class Collector(unittest.TestCase):
         seen = self.client.get("/api/findings").get_json()[0]["last_seen"]
         endpoints = self.client.get("/api/map?service=demo").get_json()["endpoints"]
         self.assertEqual(next(e for e in endpoints if e["path"] == "/user")["last_exercised"], seen)
+
+    def test_an_attack_blocked_only_sometimes_says_both(self):
+        # Report mode first (the attack got through), then block mode: one vector, both outcomes.
+        self.post([finding(kind="vulnerable", blocked=False), finding(blocked=False), finding(), finding()])
+        vuln = self.client.get("/api/findings?view=vulnerabilities").get_json()[0]
+        self.assertEqual((vuln["attacks"], vuln["attacks_blocked"]), (3, 2))
+        attack = self.client.get(f"/api/findings/{vuln['attack_id']}").get_json()
+        self.assertEqual((attack["occurrences"], attack["blocked_count"]), (3, 2))
+        self.assertEqual(next(r for r in self.client.get(f"/api/findings/{vuln['id']}").get_json()["related"]
+                              if r["kind"] == "exploit")["blocked_count"], 2)
+        endpoint = next(e for e in self.client.get("/api/map?service=demo").get_json()["endpoints"] if e["path"] == "/user")
+        self.assertEqual(sorted((f["kind"], f["blocked_count"]) for f in endpoint["findings"]),
+                         [("exploit", 2), ("vulnerable", 0)])
+        self.assertEqual(self.client.get("/api/summary").get_json()["services"][0]["allowed_exploits"], 1)
+
+    def test_blocked_attempts_are_counted_in_older_databases(self):
+        from iast_server import store
+
+        path = os.path.join(self.tmp, "counts.db")
+        before = store.Store(path)
+        for blocked in (True, False, True):
+            before.ingest(finding(blocked=blocked))
+        # As version 7 left it: no count, and two attempts older than the events kept.
+        conn = sqlite3.connect(path)
+        conn.execute("UPDATE findings SET blocked_count = 0, occurrences = 5")
+        conn.execute("PRAGMA user_version = 7")
+        conn.commit()
+        conn.close()
+
+        after = store.Store(path).list({})[0]
+        # 2 blocked events, and the 2 attempts without events take the latest state: blocked.
+        self.assertEqual((after["occurrences"], after["blocked_count"]), (5, 4))
 
     def test_false_positives_are_not_attacks(self):
         traversal = {"rule": "path-traversal", "cwe": "CWE-22", "severity": "high", "sink": "open", "blocked": False}
