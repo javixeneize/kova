@@ -332,6 +332,9 @@ class AuditAgentCoreTests(unittest.TestCase):
     def test_coverage_unmatched_cap_preserves_matched_routes(self):
         from iast_agent import agent
         agent._config = config.Config(output=self.out, collector="http://127.0.0.1:9", quiet=True)
+        orig_start = coverage._start_locked
+        coverage._start_locked = lambda: None  # avoid leaking a background timer thread across unittest
+        self.addCleanup(setattr, coverage, "_start_locked", orig_start)
         with coverage._lock:
             coverage._counts.clear()
             coverage._unmatched_keys.clear()

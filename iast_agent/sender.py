@@ -45,11 +45,14 @@ class _NoRedirect(urllib.request.HTTPErrorProcessor):
     https_response = http_response
 
 
-_OPENER = urllib.request.OpenerDirector()
-_OPENER.add_handler(urllib.request.HTTPHandler())
-_OPENER.add_handler(urllib.request.HTTPSHandler())
-_OPENER.add_handler(_NoRedirect())
-_OPENER.add_handler(urllib.request.HTTPDefaultErrorHandler())
+def _make_opener() -> urllib.request.OpenerDirector:
+    """Build a per-call OpenerDirector (thread-safe, http/https only, no redirects)."""
+    opener = urllib.request.OpenerDirector()
+    opener.add_handler(urllib.request.HTTPHandler())
+    opener.add_handler(urllib.request.HTTPSHandler())
+    opener.add_handler(_NoRedirect())
+    opener.add_handler(urllib.request.HTTPDefaultErrorHandler())
+    return opener
 
 
 def _validate_url(url: str) -> str:
@@ -98,7 +101,7 @@ def send_routes(service: str, framework: str, routes: List[dict]) -> None:
             data = json.dumps(payload, default=str).encode("utf-8")
             req = urllib.request.Request(target, data=data, headers=headers, method="POST")
             with guard():
-                with _OPENER.open(req, timeout=5) as resp:
+                with _make_opener().open(req, timeout=5) as resp:
                     resp.read(_MAX_RESPONSE_BYTES)
         except Exception:
             log.exception("could not send %d route(s) to %s", len(routes), target)
@@ -134,7 +137,7 @@ def post_hits(service: str, hits: List[dict]) -> None:
     req = urllib.request.Request(target, data=data, headers=headers, method="POST")
     try:
         with guard():
-            with _OPENER.open(req, timeout=5) as resp:
+            with _make_opener().open(req, timeout=5) as resp:
                 resp.read(_MAX_RESPONSE_BYTES)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
@@ -178,7 +181,7 @@ def post(findings: List[dict], url: Optional[str] = None, token: Optional[str] =
     data = json.dumps(findings, default=str).encode("utf-8")
     req = urllib.request.Request(target, data=data, headers=headers, method="POST")
     with guard():
-        with _OPENER.open(req, timeout=5) as response:
+        with _make_opener().open(req, timeout=5) as response:
             return json.loads(response.read(_MAX_RESPONSE_BYTES) or b"{}")
 
 
