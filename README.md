@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/javixeneize/kova/actions/workflows/ci.yml"><img src="https://github.com/javixeneize/kova/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white" alt="Python 3.9+">
   <img src="https://img.shields.io/badge/mode-IAST%20%2B%20RASP-4f3fe8" alt="IAST + RASP">
   <img src="https://img.shields.io/badge/rules-16%20OWASP%20classes-be123c" alt="16 vulnerability classes">

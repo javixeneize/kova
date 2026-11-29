@@ -1,0 +1,222 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 1. Verify the Python agent has zero third-party runtime dependencies.
+  python-stdlib:
+    name: Agent stdlib-only (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install agent without dependencies
+        run: python -m pip install --no-deps -e .
+      - name: Run stdlib-compatible test suite
+        run: python -m unittest discover -s tests -t . -v
+
+  # 2. Full Python suite across supported Python versions (Flask, Django, FastAPI, MongoDB, LDAP, XML, YAML, HTTP).
+  python-matrix:
+    name: Python tests (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install Kova and framework/data test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[server]" \
+            django fastapi httpx aiohttp pymongo ldap3 lxml pyyaml
+      - name: Run full test suite
+        run: python -m unittest discover -s tests -t . -v
+
+  # 3. Real PostgreSQL & MariaDB driver tests across all 7 SQL drivers (zero skipped tests).
+  db-drivers:
+    name: SQL drivers (PostgreSQL + MariaDB)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install PostgreSQL and MariaDB binaries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            postgresql mariadb-server libmariadb-dev pkg-config
+          sudo systemctl stop postgresql mariadb || true
+          PG_BIN="$(find /usr/lib/postgresql -maxdepth 2 -type d -name bin | sort -V | tail -n 1)"
+          echo "PostgreSQL bin dir: $PG_BIN"
+          echo "$PG_BIN" >> "$GITHUB_PATH"
+          echo "/usr/sbin" >> "$GITHUB_PATH"
+      - name: Install Kova and all SQL + framework test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[server]" \
+            django fastapi httpx aiohttp pymongo ldap3 lxml pyyaml \
+            "psycopg[binary]" psycopg2-binary asyncpg \
+            PyMySQL mysqlclient mysql-connector-python aiomysql
+      - name: Verify throwaway DB servers and all 7 drivers are available
+        run: |
+          python - <<'PY'
+          from tests.dbservers import MariaDB, Postgres
+          from tests.test_drivers import CASES, RUNNABLE
+          assert Postgres().available(), "PostgreSQL initdb/pg_ctl not found on PATH"
+          assert MariaDB().available(), "MariaDB mariadb-install-db/mariadbd not found on PATH"
+          assert len(RUNNABLE) == len(CASES), f"Expected all {len(CASES)} driver cases runnable, got {len(RUNNABLE)}"
+          print(f"All {len(RUNNABLE)} SQL driver cases ready across PostgreSQL and MariaDB!")
+          PY
+      - name: Run complete test suite with zero skips
+        run: |
+          python - <<'PY'
+          import sys, unittest
+          suite = unittest.defaultTestLoader.discover("tests", top_level_dir=".")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful():
+              sys.exit(1)
+          if result.skipped:
+              print("ERROR: Unexpected skipped tests in full DB/driver run:", result.skipped)
+              sys.exit(1)
+          print(f"SUCCESS: {result.testsRun} tests passed with 0 skips!")
+          PY
+
+  # 4. Vue 3 dashboard production build check.
+  dashboard:
+    name: Dashboard build (Node 22)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Install dashboard dependencies
+        working-directory: dashboard
+        run: npm ci
+      - name: Build production bundle
+        working-directory: dashboard
+        run: npm run build
+      - name: Verify built static assets exist
+        run: |
+          test -f iast_server/static/index.html
+          test -n "$(find iast_server/static/assets -name 'index-*.js')"
+          test -n "$(find iast_server/static/assets -name 'index-*.css')"
+
+  # 5. Docs link/anchor integrity and CLI SARIF 2.1.0 smoke test.
+  docs-and-sarif:
+    name: Docs links & SARIF smoke check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Kova with Flask
+        run: python -m pip install -e ".[server]"
+      - name: Verify internal markdown links, images, and anchors
+        run: |
+          python - <<'PY'
+          import os, re
+          from urllib.parse import unquote
+
+          MD_FILES = [
+              "README.md",
+              "docs/agent.md",
+              "docs/dashboard.md",
+              "docs/how-it-works.md",
+              "docs/testing.md",
+          ]
+
+          def github_slug(heading: str) -> str:
+              out = []
+              for ch in heading.strip().lower():
+                  if ch.isalnum() or ch in (" ", "-", "_"):
+                      out.append("-" if ch == " " else ch)
+              return "".join(out)
+
+          anchors = {}
+          for rel in MD_FILES:
+              with open(rel, encoding="utf-8") as fh:
+                  text = fh.read()
+              hs, in_code = set(), False
+              for line in text.splitlines():
+                  if line.strip().startswith("```"):
+                      in_code = not in_code
+                      continue
+                  if not in_code:
+                      if re.match(r"^#{1,6}\s+", line):
+                          hs.add(github_slug(re.sub(r"^#{1,6}\s+", "", line)))
+                      for m in re.finditer(r'<a\s+id="([^"]+)"', line):
+                          hs.add(m.group(1))
+              anchors[rel] = hs
+
+          errors = []
+          link_re = re.compile(r'(?:!\[[^\]]*\]\(([^)]+)\)|\[[^\]]*\]\(([^)]+)\)|(?:href|src)="([^"]+)")')
+          for rel in MD_FILES:
+              base = os.path.dirname(os.path.abspath(rel))
+              with open(rel, encoding="utf-8") as fh:
+                  text = fh.read()
+              for m in link_re.finditer(text):
+                  target = next(g for g in m.groups() if g is not None)
+                  if target.startswith(("http://", "https://", "mailto:")):
+                      continue
+                  path_part, _, anchor = target.partition("#")
+                  anchor = unquote(anchor)
+                  if path_part:
+                      resolved = os.path.normpath(os.path.join(base, path_part))
+                      if not os.path.exists(resolved):
+                          errors.append(f"{rel}: missing target {target}")
+                          continue
+                      target_rel = os.path.relpath(resolved, ".")
+                  else:
+                      target_rel = rel
+                  if anchor and target_rel in anchors and anchor not in anchors[target_rel]:
+                      errors.append(f"{rel}: broken anchor #{anchor} in {target_rel}")
+
+          if errors:
+              for e in errors:
+                  print("ERROR:", e)
+              raise SystemExit(1)
+          print("All docs links, images, and anchors verified OK!")
+          PY
+      - name: Smoke-test kova CLI SARIF 2.1.0 output
+        run: |
+          kova --sarif /tmp/kova-smoke.sarif --output /tmp/kova-smoke.jsonl -- \
+            python tests/fixtures/rules_app.py "GET /file?name=hello.txt" "GET /file?name=../secret.txt"
+          python - <<'PY'
+          import json
+          with open("/tmp/kova-smoke.sarif", encoding="utf-8") as fh:
+              doc = json.load(fh)
+          assert doc["version"] == "2.1.0"
+          run = doc["runs"][0]
+          assert run["tool"]["driver"]["name"] == "kova"
+          assert len(run["results"]) == 2, run["results"]
+          print("SARIF 2.1.0 smoke check passed!")
+          PY

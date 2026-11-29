@@ -120,7 +120,16 @@ kova --collector http://localhost:8800 --service iast-demo -- python /path/to/ko
 <a id="the-test-suite"></a>
 ## ✅ The test suite
 
-Run all tests from the repository root:
+Every push and pull request runs the full suite automatically in GitHub Actions
+([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)):
+
+- **Stdlib-only agent**: Python 3.9 & 3.13 with `--no-deps` (proving zero third-party agent dependencies).
+- **Python matrix**: Python 3.9, 3.11, 3.12, and 3.13 with Flask, Django, FastAPI, MongoDB, LDAP, XML, YAML, and HTTP clients.
+- **SQL drivers (zero skips)**: throwaway PostgreSQL and MariaDB servers exercising all 7 supported drivers (`psycopg`, `psycopg2`, `asyncpg`, `PyMySQL`, `mysqlclient`, `mysql-connector-python`, `aiomysql`).
+- **Dashboard build**: Node 22 `npm ci && npm run build` verifying the Vue 3 bundle.
+- **Docs & SARIF smoke check**: verifies all Markdown links/anchors and SARIF 2.1.0 CLI output.
+
+Run all tests locally from the repository root:
 
 ```sh
 python -m unittest discover -s tests -t .
