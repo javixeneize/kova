@@ -165,6 +165,7 @@ Kova's collector API is agent-agnostic. The **Python agent** is ready today and 
 | 🔌 [The Python agent](docs/agent.md) | Every startup mode (CLI, Docker, Kubernetes, CI/GitHub Actions, WSGI), settings, supported libraries, 16-rule matrix, and known limits |
 | 📊 [The collector & dashboard](docs/dashboard.md) | Running `kova-server`, reverse-proxy & security hardening, every dashboard view, export formats, and complete REST/SSE API reference |
 | 🧪 [Testing & demos](docs/testing.md) | Hands-on demo apps for every rule, live `curl` walkthroughs, running the test suite, and troubleshooting |
+| 🛰️ [The agent protocol](docs/protocol.md) | How every agent, in any language, reports findings, routes and request counts to the collector, with JSON Schemas |
 
 ## 🗂️ Project layout
 

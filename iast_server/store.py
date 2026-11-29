@@ -44,7 +44,8 @@ _TRIAGED = ("false_positive", "accepted")  # decisions that carry over to the sa
 #   6 -> a finding's severity is its rule's, attack seen or not (it used to follow the verdict)
 #   7 -> a whole file path from a request is an attack only when it goes for system files or secrets
 #   8 -> a finding counts its blocked attempts (blocked_count), not only whether the latest one was
-_VERSION = 8
+#   9 -> findings and routes say which language the reporting agent is for (language)
+_VERSION = 9
 _SEVERITY_ORDER = "CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END"
 _STATUS_ORDER = "CASE status WHEN 'open' THEN 0 WHEN 'fixed' THEN 1 WHEN 'accepted' THEN 2 ELSE 3 END"
 _FILTERS = ("service", "severity", "rule", "kind", "status")  # columns that can be filtered on
@@ -108,6 +109,7 @@ CREATE TABLE IF NOT EXISTS findings (
     method TEXT,
     path TEXT,
     framework TEXT,
+    language TEXT,
     file TEXT,
     line INTEGER,
     function TEXT,
@@ -147,6 +149,7 @@ CREATE TABLE IF NOT EXISTS routes (
     file TEXT,
     line INTEGER NOT NULL DEFAULT 0,
     framework TEXT,
+    language TEXT,
     last_seen TEXT NOT NULL,
     hits INTEGER NOT NULL DEFAULT 0,
     last_hit TEXT,
@@ -193,6 +196,8 @@ class Store:
                 _reclassify_whole_paths(conn)
             if version < 8:
                 _count_blocked(conn)
+            if version < 9:
+                _add_language(conn)
             if version < _VERSION:
                 conn.execute(f"PRAGMA user_version = {_VERSION}")
             conn.execute("DELETE FROM events WHERE at < ?", (time.time() - _EVENT_DAYS * 86400,))
@@ -248,10 +253,11 @@ class Store:
                 """UPDATE findings SET occurrences = occurrences + 1, last_seen = ?, sink_value = ?,
                        source_value = ?, method = ?, path = ?, line = ?, stack = ?, scheme = 2,
                        blocked = ?, blocked_count = blocked_count + ?,
+                       language = COALESCE(?, language),
                        status = CASE status WHEN 'fixed' THEN 'open' ELSE status END
                    WHERE id = ?""",
                 (now, row["sink_value"], row["source_value"], row["method"], row["path"], row["line"],
-                 row["stack"], row["blocked"], row["blocked"], existing["id"]),
+                 row["stack"], row["blocked"], row["blocked"], row["language"], existing["id"]),
             )
             finding_id, outcome = existing["id"], "updated"
         # Reported again, the code is not fixed: neither is its twin.
@@ -517,12 +523,14 @@ class Store:
         return {"service": service, "findings_deleted": findings_removed, "events_deleted": events_removed,
                 "routes_deleted": routes_removed}
 
-    def ingest_routes(self, service: str, framework: str, items: Sequence[dict]) -> int:
-        """Upsert the HTTP routes an app exposes (from Flask/Django/Starlette discovery)."""
+    def ingest_routes(self, service: str, framework: str, items: Sequence[dict],
+                      language: Optional[str] = None) -> int:
+        """Upsert the HTTP routes an app exposes, as its agent discovered them at startup."""
         svc = (_text(service, 120) or "").strip()
         if not svc:
             raise InvalidFinding("service is required")
         fw = _text(framework, 30) or ""
+        lang = _language(language, fw)
         now = _now()
         clean = []
         for raw in items[:500]:
@@ -537,18 +545,19 @@ class Store:
             except (TypeError, ValueError):
                 line = 0
             clean.append((svc, method, path, _text(raw.get("handler"), 200) or "",
-                          _text(raw.get("file"), 500) or "", line, fw, now))
+                          _text(raw.get("file"), 500) or "", line, fw, lang, now))
         if not clean:
             return 0
         with self._write_tx() as conn:
             conn.executemany(
-                """INSERT INTO routes (service, method, path, handler, file, line, framework, last_seen)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """INSERT INTO routes (service, method, path, handler, file, line, framework, language, last_seen)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(service, method, path) DO UPDATE SET
                        handler = CASE WHEN excluded.handler != '' THEN excluded.handler ELSE routes.handler END,
                        file = CASE WHEN excluded.file != '' THEN excluded.file ELSE routes.file END,
                        line = CASE WHEN excluded.line > 0 THEN excluded.line ELSE routes.line END,
                        framework = CASE WHEN excluded.framework != '' THEN excluded.framework ELSE routes.framework END,
+                       language = COALESCE(excluded.language, routes.language),
                        last_seen = excluded.last_seen""",
                 clean,
             )
@@ -602,22 +611,24 @@ class Store:
         sev_rank = {s: i for i, s in enumerate(SEVERITIES)}
         with self._db() as conn:
             route_rows = conn.execute(
-                "SELECT method, path, handler, file, line, framework, hits, last_hit FROM routes "
+                "SELECT method, path, handler, file, line, framework, language, hits, last_hit FROM routes "
                 "WHERE service = ? ORDER BY path, method",
                 (service,),
             ).fetchall()
             finding_rows = conn.execute(
                 f"SELECT id, rule, kind, severity, status, blocked, blocked_count, sink, source_origin, source_name, source_value, "
-                f"method, path, file, line, function, framework, occurrences, message, last_seen "
+                f"method, path, file, line, function, framework, language, occurrences, message, last_seen "
                 f"FROM findings WHERE service = ? ORDER BY {_SEVERITY_ORDER}, path, method",
                 (service,),
             ).fetchall()
 
         framework = ""
+        language = None
         endpoints: Dict[tuple, dict] = {}
         route_matchers = []
         for r in route_rows:
             framework = framework or (r["framework"] or "")
+            language = language or r["language"]
             key = ((r["method"] or "GET").upper(), r["path"] or "/")
             endpoints[key] = {
                 "method": key[0], "path": key[1], "search_path": _route_search_path(key[1]),
@@ -643,6 +654,7 @@ class Store:
         vulnerable_keys = {_twin_key(f) for f in finding_rows if f["kind"] == "vulnerable"}
         for f in finding_rows:
             framework = framework or (f["framework"] or "")
+            language = language or f["language"]
             method = (f["method"] or "GET").upper()
             raw_path = f["path"] or "/"
             path = _normalize_finding_path(
@@ -771,6 +783,7 @@ class Store:
         return {
             "service": service,
             "framework": framework,
+            "language": language,
             "stats": {
                 "endpoints": len(ep_list),
                 "vulnerable": vuln_eps,
@@ -856,7 +869,7 @@ class Store:
                     f"SUM(status = 'open' AND severity = 'low' AND {_VULN_ROW}) AS low, "
                     "SUM(status = 'open' AND kind = 'exploit') AS exploits, "
                     "SUM(status = 'open' AND kind = 'exploit' AND occurrences > blocked_count) AS allowed_exploits, "
-                    "MAX(framework) AS framework "
+                    "MAX(framework) AS framework, MAX(language) AS language "
                     "FROM findings GROUP BY service ORDER BY service"):
                 item = dict(r)
                 item["worst"] = SEVERITIES[item["worst"]] if item["worst"] is not None else None
@@ -868,16 +881,20 @@ class Store:
                 item["top_rule"] = top_rule_by_service.get(item["service"])
                 services.append(item)
             seen_services = {item["service"] for item in services}
-            for r in conn.execute(
-                "SELECT service, MAX(last_seen) AS last_seen, MAX(framework) AS framework "
-                "FROM routes GROUP BY service ORDER BY service"
-            ):
+            route_rows = conn.execute(
+                "SELECT service, MAX(last_seen) AS last_seen, MAX(framework) AS framework, "
+                "MAX(language) AS language FROM routes GROUP BY service ORDER BY service"
+            ).fetchall()
+            route_language = {r["service"]: r["language"] for r in route_rows}
+            for item in services:  # findings from before a language was reported: the routes may say it
+                item["language"] = item.get("language") or route_language.get(item["service"])
+            for r in route_rows:
                 if r["service"] not in seen_services:
                     services.append({
                         "service": r["service"], "open": 0, "total": 0, "last_seen": r["last_seen"],
                         "worst": None, "critical": 0, "high": 0, "medium": 0, "low": 0,
                         "exploits": 0, "allowed_exploits": 0, "blocked": 0, "attacks": 0,
-                        "framework": r["framework"] or "", "top_rule": None,
+                        "framework": r["framework"] or "", "language": r["language"], "top_rule": None,
                     })
             services.sort(key=lambda s: s["service"])
             rules = sorted(r[0] for r in conn.execute("SELECT DISTINCT rule FROM findings"))
@@ -994,6 +1011,7 @@ def _normalise(finding: dict) -> dict:
         "method": _text(request.get("method"), 10),
         "path": _text(request.get("path"), 500),
         "framework": _text(request.get("framework"), 30),
+        "language": _language(finding.get("language"), request.get("framework")),
         "file": file,
         "line": line,
         "function": _text(location.get("function"), 200),
@@ -1003,6 +1021,32 @@ def _normalise(finding: dict) -> dict:
     row["fingerprint"] = _fingerprint(row["service"], row["rule"], row["kind"], row["file"], row["function"],
                                       row["sink"], row["source_origin"], row["source_name"])
     return row
+
+
+# The languages agents report for, under the names they may give them.
+_LANGUAGE_ALIASES = {
+    "python": "python", "py": "python", "cpython": "python", "pypy": "python",
+    "nodejs": "nodejs", "node": "nodejs", "node.js": "nodejs", "javascript": "nodejs", "js": "nodejs",
+    "typescript": "nodejs", "ts": "nodejs",
+    "java": "java", "jvm": "java", "kotlin": "java",
+    "go": "go", "golang": "go",
+}
+# Agents from before the protocol said only their framework: the language each is written in.
+_FRAMEWORK_LANGUAGE = {
+    **dict.fromkeys(("flask", "django", "starlette", "fastapi", "wsgi", "asgi"), "python"),
+    **dict.fromkeys(("express", "fastify", "koa", "nestjs", "hapi", "node:http", "http"), "nodejs"),
+    **dict.fromkeys(("spring", "spring-boot", "spring-webflux", "servlet", "jax-rs", "quarkus", "micronaut"), "java"),
+    **dict.fromkeys(("net/http", "gin", "echo", "chi", "fiber"), "go"),
+}
+
+
+def _language(value, framework=None) -> Optional[str]:
+    """The language a report comes from: what its agent says, under one canonical name (an unknown
+    one is kept, cleaned), else the language of its framework; None when neither tells."""
+    name = (_text(value, 20) or "").strip().lower()
+    if name:
+        return _LANGUAGE_ALIASES.get(name) or re.sub(r"[^a-z0-9_+-]", "", name)[:20] or None
+    return _FRAMEWORK_LANGUAGE.get((_text(framework, 30) or "").strip().lower())
 
 
 def _twin_of(conn: sqlite3.Connection, row) -> Optional[sqlite3.Row]:
@@ -1085,7 +1129,10 @@ def _refingerprint(conn: sqlite3.Connection) -> None:
         )
 
 
-_PARAM_TOKEN = re.compile(r"\{[^{}]+\}|<[^<>]+>")
+# A parameter in a route template, in every framework's style: {id} (FastAPI, Spring, JAX-RS,
+# Go 1.22 and its {path...}), <id> (Flask, Django), :id (Express, Fastify, Koa, Gin, Chi; with an
+# Express constraint such as :id(\\d+)) and *wildcard (Express, Fastify, Gin).
+_PARAM_TOKEN = re.compile(r"\{[^{}]+\}|<[^<>]+>|(?<=/):[A-Za-z_][\w-]*(?:\([^)/]*\))?\??|(?<=/)\*[\w-]*")
 
 
 def _unify_severity(conn: sqlite3.Connection) -> None:
@@ -1144,6 +1191,15 @@ def _count_blocked(conn: sqlite3.Connection) -> None:
     )
 
 
+def _add_language(conn: sqlite3.Connection) -> None:
+    """Version 9: findings and routes say which language their agent reports for. Every row stored
+    before came from the Python agent, the only one there was."""
+    for table in ("findings", "routes"):
+        if "language" not in {column[1] for column in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN language TEXT")
+        conn.execute(f"UPDATE {table} SET language = 'python' WHERE language IS NULL OR language = ''")
+
+
 def _add_route_hits(conn: sqlite3.Connection) -> None:
     """Version 5: routes count the requests they served. Older databases get the columns."""
     columns = {row[1] for row in conn.execute("PRAGMA table_info(routes)")}
@@ -1176,7 +1232,9 @@ def _compile_route_pattern(template: str):
     for m in _PARAM_TOKEN.finditer(template):
         parts.append(re.escape(template[pos:m.start()]))
         token = m.group(0).lower()
-        parts.append(".+" if (":path" in token or "path:" in token) else "[^/]+")
+        # The rest of the path: a wildcard, a path converter, or Go's {name...}.
+        rest = token.startswith("*") or token.endswith("...}") or ":path" in token or "path:" in token
+        parts.append(".+" if rest else "[^/]+")
         pos = m.end()
     parts.append(re.escape(template[pos:]))
     return re.compile("^" + "".join(parts) + "$")
@@ -1227,20 +1285,34 @@ _RULE_CATEGORY = {
     "open-redirect": "response", "reflected-xss": "response", "insecure-cookie": "response",
     "weak-hash": "crypto",
     "regex-injection": "regex",
+    "prototype-pollution": "code",  # Node.js: request keys that reach an object merge
 }
 # For a rule the collector does not know, the sink's name says what kind of thing it is.
+# Matched in order, so the names that could mislead come first (Go's os/exec before os.).
 _SINK_HINTS = (
-    ("database", ("sqlite", "psycopg", "asyncpg", "mysql", "pymongo")),
-    ("command", ("os.system", "subprocess", "popen")),
-    ("network", ("urllib", "http.client", "httpx", "aiohttp", "requests.")),
-    ("filesystem", ("builtins.open", "io.open", "os.open", "os.remove", "os.unlink", "send_file", "pathlib")),
-    ("code", ("eval", "exec", "pickle")),
-    ("template", ("jinja", "mako")),
-    ("xml", ("lxml", "xml.")),
-    ("ldap", ("ldap",)),
+    ("database", ("sqlite", "psycopg", "asyncpg", "mysql", "pymongo",  # Python
+                  "pg.client", "pg.pool", "mssql", "mongodb", "mongoose", "knex", "sequelize", "typeorm",
+                  "prisma",  # Node.js
+                  "java.sql", "jdbc", "javax.persistence", "jakarta.persistence", "hibernate",  # Java
+                  "database/sql", "gorm", "sqlx")),  # Go
+    ("command", ("os.system", "subprocess", "popen", "child_process", "processbuilder", "runtime.exec",
+                 "os/exec")),
+    ("network", ("urllib", "http.client", "httpx", "aiohttp", "requests.", "undici", "fetch", "axios", "got.",
+                 "http.request", "https.request", "http.get", "https.get", "java.net", "httpclient", "okhttp",
+                 "resttemplate", "webclient", "net/http")),
+    ("filesystem", ("builtins.open", "io.open", "os.open", "os.remove", "os.unlink", "send_file", "pathlib",
+                    "fs.", "fs/promises", "sendfile", "createreadstream", "java.nio.file", "java.io.file",
+                    "fileinputstream", "os.openfile", "os.readfile", "ioutil")),
+    ("code", ("eval", "exec", "pickle", "vm.", "new function", "node-serialize", "js-yaml", "objectinputstream",
+              "readobject", "encoding/gob")),
+    ("template", ("jinja", "mako", "ejs", "pug", "handlebars", "nunjucks", "html/template", "text/template",
+                  "thymeleaf", "freemarker", "velocity", "spel", "expressionparser")),
+    ("xml", ("lxml", "xml.", "libxmljs", "xml2js", "fast-xml-parser", "javax.xml", "documentbuilder",
+             "saxparser", "xmlinputfactory", "encoding/xml")),
+    ("ldap", ("ldap", "jndi", "javax.naming", "initialdircontext")),
     ("response", ("redirect", "html", "cookie")),
-    ("crypto", ("hashlib",)),
-    ("regex", ("re.", "regex")),
+    ("crypto", ("hashlib", "crypto.createhash", "messagedigest", "crypto/md5", "crypto/sha1")),
+    ("regex", ("re.", "regex", "regexp", "java.util.regex", "pattern.compile")),
 )
 
 

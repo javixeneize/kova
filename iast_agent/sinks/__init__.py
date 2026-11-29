@@ -11,7 +11,7 @@ import os
 import sys
 from typing import Callable, List, Optional, Sequence, Tuple
 
-from .. import log, reporter
+from .. import identity, log, reporter
 from ..agent import config
 from ..context import RequestContext, Source, busy, current, guard
 from ..detection import ldap as ldap_syntax, nosql, path, pickle_data, pycode, regex, shell, sql, template, url, xmldoc
@@ -437,6 +437,7 @@ def emit(ctx: RequestContext, rule: tuple, sink: str, sink_value: str, source: S
         "service": cfg.service or _script_name(),
         "mode": cfg.mode,
         "blocked": blockable and cfg.mode == "block" and kind == "exploit",
+        **identity.fields(),
     }
     reporter.record(finding, cfg.output, quiet=cfg.quiet, location=location, repeat=repeat)
     return finding

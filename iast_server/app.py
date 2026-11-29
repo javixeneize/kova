@@ -76,11 +76,12 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
             return jsonify(error="missing or wrong token"), 401
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict) or not isinstance(payload.get("routes"), list):
-            return jsonify(error="send {service, framework, routes: [...]} as JSON"), 400
+            return jsonify(error="send {service, framework, language, routes: [...]} as JSON"), 400
         if len(payload["routes"]) > _MAX_BATCH:
             return jsonify(error=f"at most {_MAX_BATCH} routes per request"), 400
         try:
-            stored = store.ingest_routes(payload.get("service", ""), payload.get("framework", ""), payload["routes"])
+            stored = store.ingest_routes(payload.get("service", ""), payload.get("framework", ""), payload["routes"],
+                                         language=payload.get("language"))
         except InvalidFinding as exc:
             return jsonify(error=str(exc)), 400
         return jsonify({"stored": stored})
@@ -369,7 +370,7 @@ def _to_sarif(findings: List[dict]) -> dict:
                 "region": {"startLine": max(1, int(f.get("line") or 1))},
             }}],
             "properties": {
-                "id": f.get("id"), "service": f.get("service"), "kind": f.get("kind"),
+                "id": f.get("id"), "service": f.get("service"), "language": f.get("language"), "kind": f.get("kind"),
                 "severity": sev, "status": f.get("status"), "cwe": cwe, "sink": f.get("sink"),
                 "sink_value": f.get("sink_value"), "source_origin": f.get("source_origin"),
                 "source_name": f.get("source_name"), "method": f.get("method"), "path": f.get("path"),
@@ -397,7 +398,7 @@ def _csv_cell(value) -> str:
 
 def _to_csv(findings: List[dict]) -> str:
     buf = io.StringIO()
-    columns = ("id", "service", "status", "severity", "kind", "blocked", "rule", "cwe", "method", "path",
+    columns = ("id", "service", "language", "status", "severity", "kind", "blocked", "rule", "cwe", "method", "path",
                "source_origin", "source_name", "sink", "file", "line", "function", "occurrences",
                "first_seen", "last_seen", "message")
     writer = csv.writer(buf)

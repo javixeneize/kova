@@ -17,7 +17,7 @@ import urllib.request
 from typing import List, Optional
 from urllib.parse import urlsplit
 
-from . import log
+from . import identity, log
 from .context import guard
 
 _BATCH = 50
@@ -92,7 +92,7 @@ def send_routes(service: str, framework: str, routes: List[dict]) -> None:
     if not _url or not routes or sys.is_finalizing():
         return
     target = _url[: -len("/api/findings")] + "/api/routes" if _url.endswith("/api/findings") else _url
-    payload = {"service": service, "framework": framework, "routes": routes}
+    payload = {"service": service, "framework": framework, **identity.fields(), "routes": routes}
 
     def _deliver() -> None:
         try:

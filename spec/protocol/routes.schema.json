@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/javixeneize/kova/spec/protocol/routes.schema.json",
+  "title": "Kova route list",
+  "description": "An app's routes, as its agent discovers them when the app starts: POST /api/routes. See docs/protocol.md.",
+  "type": "object",
+  "required": [
+    "service",
+    "routes"
+  ],
+  "properties": {
+    "service": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "framework": {
+      "type": "string",
+      "maxLength": 30
+    },
+    "language": {
+      "type": "string",
+      "maxLength": 20,
+      "description": "The language the agent reports for: python, nodejs, java or go. Aliases (node, golang, typescript...) are accepted and stored under the canonical name."
+    },
+    "agent_version": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "The agent's version, e.g. 0.1.0."
+    },
+    "runtime": {
+      "type": "string",
+      "maxLength": 80,
+      "description": "The runtime the app runs on, e.g. \"CPython 3.13.7\", \"node v22.11.0\"."
+    },
+    "routes": {
+      "type": "array",
+      "maxItems": 1000,
+      "description": "The first 500 are stored.",
+      "items": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "maxLength": 12,
+            "description": "Upper case; ANY for a route that takes every method."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "The template in the framework's own style: /users/{id}, /users/<int:id>, /users/:id, /files/*filepath, /static/{path...}."
+          },
+          "handler": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "file": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  }
+}

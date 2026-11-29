@@ -186,6 +186,9 @@ formula-injection safe), or **Raw JSON** (`.json`):
 All endpoints speak JSON (except `/api/stream` which is `text/event-stream` and `/api/export` which
 sets file download headers). Agent `POST` routes honor `--token` when enabled.
 
+The three agent routes are a protocol of their own, for agents in any language: see
+[protocol.md](protocol.md).
+
 | Route | Description |
 |---|---|
 | `POST /api/findings` | Ingest one finding or a batch of up to `1000` (agents) |

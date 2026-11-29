@@ -353,6 +353,73 @@ class Collector(unittest.TestCase):
         # 2 blocked events, and the 2 attempts without events take the latest state: blocked.
         self.assertEqual((after["occurrences"], after["blocked_count"]), (5, 4))
 
+    def test_each_app_says_its_language(self):
+        node = {"language": "node.js", "agent_version": "0.1.0", "runtime": "node v22.11.0",
+                "request": {"method": "GET", "path": "/user", "framework": "express"}}
+        self.post([finding(service="shop-node", **node), finding(service="shop-py")])
+        rows = {f["service"]: f for f in self.client.get("/api/findings?status=").get_json()}
+        self.assertEqual((rows["shop-node"]["language"], rows["shop-py"]["language"]), ("nodejs", "python"))
+        self.client.post("/api/routes", json={"service": "shop-java", "framework": "spring-boot", "language": "java",
+                                              "routes": [{"method": "GET", "path": "/users/{id}"}]}, headers=AUTH)
+        apps = {s["service"]: s["language"] for s in self.client.get("/api/summary").get_json()["services"]}
+        self.assertEqual(apps, {"shop-java": "java", "shop-node": "nodejs", "shop-py": "python"})
+        self.assertEqual(self.client.get("/api/map?service=shop-java").get_json()["language"], "java")
+        self.assertEqual(self.client.get("/api/map?service=shop-node").get_json()["language"], "nodejs")
+        csv_text = self.client.get("/api/export?format=csv&service=shop-node").get_data(as_text=True)
+        self.assertTrue(csv_text.startswith("id,service,language,"))
+        self.assertIn(",shop-node,nodejs,", csv_text)
+        sarif = self.client.get("/api/export?format=sarif&service=shop-node").get_json()
+        self.assertEqual(sarif["runs"][0]["results"][0]["properties"]["language"], "nodejs")
+
+    def test_an_agent_that_does_not_say_its_language_is_known_by_its_framework(self):
+        self.post([finding(service="gin-app", request={"method": "GET", "path": "/user", "framework": "gin"}),
+                   finding(service="mystery", request={"method": "GET", "path": "/user"})])
+        languages = {f["service"]: f["language"] for f in self.client.get("/api/findings?status=").get_json()}
+        self.assertEqual(languages, {"gin-app": "go", "mystery": None})
+
+    def test_route_templates_of_every_framework_count_their_requests(self):
+        routes = [{"method": "GET", "path": "/users/:id"}, {"method": "GET", "path": "/files/*filepath"},
+                  {"method": "GET", "path": "/static/{path...}"}, {"method": "GET", "path": "/orders/:id(\\d+)/items"}]
+        self.client.post("/api/routes", json={"service": "demo", "framework": "express", "routes": routes},
+                         headers=AUTH)
+        hits = [{"method": "GET", "path": p, "count": 1}
+                for p in ("/users/42", "/files/a/b.txt", "/static/css/app.css", "/orders/7/items")]
+        self.client.post("/api/hits", json={"service": "demo", "hits": hits}, headers=AUTH)
+        counted = {e["path"]: e["hits"] for e in self.client.get("/api/map?service=demo").get_json()["endpoints"]}
+        self.assertEqual(counted, {r["path"]: 1 for r in routes})
+
+    def test_sinks_of_every_language_have_their_kind(self):
+        from iast_server.store import _sink_category
+
+        cases = {"pg.Client.query": "database", "mysql2.Connection.execute": "database",
+                 "child_process.exec": "command", "undici.request": "network", "fs.readFile": "filesystem",
+                 "java.sql.Statement.executeQuery": "database", "java.lang.ProcessBuilder.start": "command",
+                 "java.io.ObjectInputStream.readObject": "code", "javax.xml.parsers.DocumentBuilder.parse": "xml",
+                 "database/sql.DB.Query": "database", "os/exec.Command": "command", "net/http.Get": "network",
+                 "html/template.Template.Parse": "template", "crypto/md5.Sum": "crypto"}
+        self.assertEqual({sink: _sink_category(sink, None) for sink in cases}, cases)
+        self.assertEqual(_sink_category("lodash.merge", "prototype-pollution"), "code")
+
+    def test_databases_from_before_languages_are_python(self):
+        from iast_server import store
+
+        path = os.path.join(self.tmp, "languages.db")
+        before = store.Store(path)
+        before.ingest(finding())
+        before.ingest_routes("demo", "flask", [{"method": "GET", "path": "/user"}])
+        # As version 8 left it: no language anywhere.
+        conn = sqlite3.connect(path)
+        conn.execute("UPDATE findings SET language = NULL")
+        conn.execute("UPDATE routes SET language = NULL")
+        conn.execute("PRAGMA user_version = 8")
+        conn.commit()
+        conn.close()
+
+        after = store.Store(path)
+        self.assertEqual(after.list({})[0]["language"], "python")
+        self.assertEqual(after.app_map("demo")["language"], "python")
+        self.assertEqual(after.summary()["services"][0]["language"], "python")
+
     def test_false_positives_are_not_attacks(self):
         traversal = {"rule": "path-traversal", "cwe": "CWE-22", "severity": "high", "sink": "open", "blocked": False}
         self.post([finding(), finding(blocked=False), finding(**traversal), finding(**traversal)])
@@ -431,6 +498,19 @@ class AgentToCollector(unittest.TestCase):
                          [("command-injection", "exploit"), ("sql-injection", "vulnerable")])
         self.assertEqual({f["service"] for f in stored}, {"fixture"})
         self.assertEqual({f["file"] for f in stored}, {"tests/fixtures/wsgi_app.py"}, stored)
+        self.assertEqual({f["language"] for f in stored}, {"python"})  # the agent says it (docs/protocol.md)
+
+        # What the agent wrote is what it sent: it must follow the published protocol.
+        try:
+            import jsonschema
+        except ImportError:
+            return
+        with open(os.path.join(ROOT, "spec", "protocol", "finding.schema.json"), encoding="utf-8") as handle:
+            schema = json.load(handle)
+        with open(os.path.join(tmp, "f.jsonl"), encoding="utf-8") as handle:
+            reports = [json.loads(line) for line in handle if line.strip()]
+        self.assertTrue(reports)
+        jsonschema.validate(reports, schema)
 
 
 if __name__ == "__main__":
