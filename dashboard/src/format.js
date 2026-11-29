@@ -32,6 +32,7 @@ const RULES = {
   'nosql-injection': { label: 'NoSQL injection', icon: 'filter' },
   'ldap-injection': { label: 'LDAP injection', icon: 'users' },
   xxe: { label: 'XML external entities', icon: 'file-code' },
+  'prototype-pollution': { label: 'Prototype pollution', icon: 'layers' },
 }
 
 export function rule(id) {
@@ -129,13 +130,39 @@ export function appInitials(name) {
   return String(name || 'AP').slice(0, 2).toUpperCase()
 }
 
-// The language an app is written in: what its agent says, else the language of the framework it
-// reported. Unknown (an app with routes and no framework, say) is an empty string.
-const FRAMEWORK_LANGUAGE = {
-  flask: 'Python', django: 'Python', starlette: 'Python', fastapi: 'Python', wsgi: 'Python', asgi: 'Python',
+// The languages Kova has agents for, under the names the collector stores (docs/protocol.md): what
+// the dashboard calls each, and the code fence its snippets go in.
+export const LANGUAGES = {
+  python: { label: 'Python', fence: 'python' },
+  nodejs: { label: 'Node.js', fence: 'javascript' },
+  java: { label: 'Java', fence: 'java' },
+  go: { label: 'Go', fence: 'go' },
 }
-export function languageOf(app) {
-  return app?.language || FRAMEWORK_LANGUAGE[String(app?.framework || '').toLowerCase()] || ''
+
+const inLanguage = (language, frameworks) => Object.fromEntries(frameworks.map((fw) => [fw, language]))
+// What an agent from before the protocol, which says only its framework, is written in.
+const FRAMEWORK_LANGUAGE = {
+  ...inLanguage('python', ['flask', 'django', 'starlette', 'fastapi', 'wsgi', 'asgi']),
+  ...inLanguage('nodejs', ['express', 'fastify', 'koa', 'nestjs', 'hapi', 'http', 'node:http']),
+  ...inLanguage('java', ['spring', 'spring-boot', 'spring-webflux', 'servlet', 'jax-rs', 'quarkus', 'micronaut']),
+  ...inLanguage('go', ['net/http', 'gin', 'echo', 'chi', 'fiber']),
+}
+
+// The language an app or a finding is written in, as the collector names it ("nodejs"): what its
+// agent says, else the language of its framework. Unknown is an empty string.
+export function languageKeyOf(item) {
+  const reported = String(item?.language || '').trim().toLowerCase()
+  return reported || FRAMEWORK_LANGUAGE[String(item?.framework || '').trim().toLowerCase()] || ''
+}
+
+// What the dashboard calls a language: "Node.js" for "nodejs". One with no agent of its own yet
+// keeps its name, capitalized.
+export function languageName(key) {
+  return LANGUAGES[key]?.label || (key ? key.charAt(0).toUpperCase() + key.slice(1) : '')
+}
+
+export function languageOf(item) {
+  return languageName(languageKeyOf(item))
 }
 
 // The row of boxes in a tile, the same on the home and on an app: the total first, then its parts.
@@ -198,11 +225,32 @@ const FRAMEWORKS = {
   flask: 'Flask',
   django: 'Django',
   starlette: 'FastAPI / Starlette',
+  fastapi: 'FastAPI',
   wsgi: 'WSGI',
+  asgi: 'ASGI',
+  express: 'Express',
+  fastify: 'Fastify',
+  koa: 'Koa',
+  nestjs: 'NestJS',
+  hapi: 'hapi',
+  http: 'node:http',
+  'node:http': 'node:http',
+  spring: 'Spring',
+  'spring-boot': 'Spring Boot',
+  'spring-webflux': 'Spring WebFlux',
+  servlet: 'Servlet',
+  'jax-rs': 'JAX-RS',
+  quarkus: 'Quarkus',
+  micronaut: 'Micronaut',
+  'net/http': 'net/http',
+  gin: 'Gin',
+  echo: 'Echo',
+  chi: 'Chi',
+  fiber: 'Fiber',
 }
 
 export function frameworkLabel(fw) {
-  return FRAMEWORKS[(fw || '').toLowerCase()] || fw || ''
+  return FRAMEWORKS[String(fw || '').trim().toLowerCase()] || fw || ''
 }
 
 function mdCode(value) {
@@ -246,7 +294,7 @@ export function toMarkdownIssue(f, guide) {
     lines.push('', '### Stack Trace', ...mdFence(f.stack.join('\n')))
   }
   if (guide) {
-    lines.push('', '### Recommended Fix', guide.summary, '', ...mdFence(guide.safe, 'python'))
+    lines.push('', '### Recommended Fix', guide.summary, '', ...mdFence(guide.safe, guide.fence || ''))
   }
   return lines.join('\n')
 }
