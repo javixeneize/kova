@@ -1,0 +1,77 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "argument-injection",
+  "cwe": "CWE-88",
+  "about": "Options and extra arguments injected into commands: leading '-' before '--' is an exploit; unquoted spaces splitting arguments in a shell are vulnerable; values after '--' end-of-options or plain argv arguments are safe.",
+  "vectors": [
+    {
+      "id": "arg-argv-leading-dash",
+      "about": "Flag injected as argv element",
+      "sink": "argv",
+      "argv": [
+        "tar",
+        "-czf",
+        "out.tgz",
+        "--checkpoint-action=exec=sh"
+      ],
+      "input": "--checkpoint-action=exec=sh",
+      "expect": "exploit"
+    },
+    {
+      "id": "arg-argv-short-flag",
+      "about": "Short flag injected into argv",
+      "sink": "argv",
+      "argv": [
+        "git",
+        "clone",
+        "-u",
+        "payload"
+      ],
+      "input": "-u",
+      "expect": "exploit"
+    },
+    {
+      "id": "arg-shell-option",
+      "about": "Unquoted option flag in shell command",
+      "sink": "shell",
+      "command": "tar -czf out.tgz --checkpoint-action=exec=sh",
+      "input": "--checkpoint-action=exec=sh",
+      "expect": "exploit"
+    },
+    {
+      "id": "arg-shell-extra-word",
+      "about": "Unquoted space splits into multiple arguments in shell",
+      "sink": "shell",
+      "command": "ls -la report final.txt",
+      "input": "report final.txt",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "arg-argv-after-end-of-options",
+      "about": "Leading '-' after '--' is treated as filename, not flag",
+      "sink": "argv",
+      "argv": [
+        "tar",
+        "-czf",
+        "out.tgz",
+        "--",
+        "-rf"
+      ],
+      "input": "-rf",
+      "expect": "none"
+    },
+    {
+      "id": "arg-argv-plain-value",
+      "about": "Normal filename in argv is safe",
+      "sink": "argv",
+      "argv": [
+        "tar",
+        "-czf",
+        "out.tgz",
+        "notes.txt"
+      ],
+      "input": "notes.txt",
+      "expect": "none"
+    }
+  ]
+}

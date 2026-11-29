@@ -1,0 +1,99 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "ssrf",
+  "cwe": "CWE-918",
+  "about": "Outbound server requests: targeting loopback/private/metadata/IPv6-embedded internal hosts, non-http(s) schemes, or redirecting to internal hosts is an exploit; controlling an external host is vulnerable; controlling only the path on a fixed host is safe.",
+  "vectors": [
+    {
+      "id": "ssrf-loopback-ipv4",
+      "about": "Request targets 127.0.0.1 loopback",
+      "sink": "fetch",
+      "url": "http://127.0.0.1:8080/admin",
+      "input": "http://127.0.0.1:8080/admin",
+      "expect": "exploit"
+    },
+    {
+      "id": "ssrf-aws-metadata",
+      "about": "Cloud metadata link-local IP",
+      "sink": "fetch",
+      "url": "http://169.254.169.254/latest/meta-data/",
+      "input": "http://169.254.169.254/latest/meta-data/",
+      "expect": "exploit"
+    },
+    {
+      "id": "ssrf-private-rfc1918",
+      "about": "Private RFC1918 10.x network",
+      "sink": "fetch",
+      "url": "http://10.0.0.5/internal",
+      "input": "http://10.0.0.5/internal",
+      "expect": "exploit"
+    },
+    {
+      "id": "ssrf-cgnat-alibaba-metadata",
+      "about": "CGNAT 100.64/10 cloud metadata IP",
+      "sink": "fetch",
+      "url": "http://100.100.100.200/latest/meta-data/",
+      "input": "http://100.100.100.200/latest/meta-data/",
+      "expect": "exploit"
+    },
+    {
+      "id": "ssrf-ipv6-nat64",
+      "about": "IPv6 NAT64 embedding 169.254.169.254",
+      "sink": "fetch",
+      "url": "http://[64:ff9b::169.254.169.254]/latest/meta-data/",
+      "input": "http://[64:ff9b::169.254.169.254]/latest/meta-data/",
+      "expect": "exploit"
+    },
+    {
+      "id": "ssrf-ipv6-6to4",
+      "about": "IPv6 6to4 embedding 127.0.0.1",
+      "sink": "fetch",
+      "url": "http://[2002:7f00:0001::1]/admin",
+      "input": "http://[2002:7f00:0001::1]/admin",
+      "expect": "exploit"
+    },
+    {
+      "id": "ssrf-ipv6-teredo",
+      "about": "IPv6 Teredo embedding 127.0.0.1",
+      "sink": "fetch",
+      "url": "http://[2001:0000:4136:e378:0000:0000:80ff:fffe]/admin",
+      "input": "http://[2001:0000:4136:e378:0000:0000:80ff:fffe]/admin",
+      "expect": "exploit"
+    },
+    {
+      "id": "ssrf-file-scheme",
+      "about": "Non-HTTP file:// scheme",
+      "sink": "fetch",
+      "url": "file:///etc/passwd",
+      "input": "file:///etc/passwd",
+      "expect": "exploit"
+    },
+    {
+      "id": "ssrf-redirect-to-metadata",
+      "about": "External URL redirecting to cloud metadata IP",
+      "sink": "fetch",
+      "url": "https://example.invalid/start",
+      "redirects": [
+        "http://169.254.169.254/latest/meta-data/"
+      ],
+      "input": "https://example.invalid/start",
+      "expect": "exploit"
+    },
+    {
+      "id": "ssrf-external-host-chosen",
+      "about": "User controls external destination host",
+      "sink": "fetch",
+      "url": "https://example.invalid/feed.xml",
+      "input": "https://example.invalid/feed.xml",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "ssrf-path-only-fixed-host",
+      "about": "User controls path segment on fixed host, not destination",
+      "sink": "fetch",
+      "url": "https://api.example.invalid/users/alice",
+      "input": "alice",
+      "expect": "none"
+    }
+  ]
+}

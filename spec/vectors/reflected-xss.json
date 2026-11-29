@@ -1,0 +1,56 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "reflected-xss",
+  "cwe": "CWE-79",
+  "about": "HTML responses: request values carrying HTML/script/event markup returned unescaped are exploits; escaped values or benign text/coincidental tags are safe.",
+  "vectors": [
+    {
+      "id": "xss-script-tag",
+      "about": "Unescaped <script> tag reflected in HTML",
+      "sink": "html",
+      "body": "<html><body><h1>Hello <script>alert(1)</script></h1></body></html>",
+      "input": "<script>alert(1)</script>",
+      "expect": "exploit"
+    },
+    {
+      "id": "xss-img-onerror",
+      "about": "Unescaped <img onerror=...> handler",
+      "sink": "html",
+      "body": "<div><img src=x onerror=alert(1)></div>",
+      "input": "<img src=x onerror=alert(1)>",
+      "expect": "exploit"
+    },
+    {
+      "id": "xss-attribute-breakout",
+      "about": "Attribute breakout with onmouseover",
+      "sink": "html",
+      "body": "<input value=\"\" onmouseover=\"alert(1)\">",
+      "input": "\" onmouseover=\"alert(1)",
+      "expect": "exploit"
+    },
+    {
+      "id": "xss-escaped-safe",
+      "about": "Properly HTML-escaped payload is safe",
+      "sink": "html",
+      "body": "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>",
+      "input": "<script>alert(1)</script>",
+      "expect": "none"
+    },
+    {
+      "id": "xss-static-div-coincidence",
+      "about": "Static <div> in page must not trigger on bare <div> input",
+      "sink": "html",
+      "body": "<html><body><div class=\"box\"><p>Hello</p></div></body></html>",
+      "input": "<div>",
+      "expect": "none"
+    },
+    {
+      "id": "xss-plain-text-safe",
+      "about": "Plain text without markup is safe",
+      "sink": "html",
+      "body": "<h1>Hello alice</h1>",
+      "input": "alice",
+      "expect": "none"
+    }
+  ]
+}

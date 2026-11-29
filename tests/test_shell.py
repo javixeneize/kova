@@ -24,6 +24,14 @@ class ShellClassification(unittest.TestCase):
         self.check("ls -la /tmp/x y", "x y", shell.ARGUMENT)
         self.check("tar -czf out.tgz --checkpoint-action=exec=sh", "--checkpoint-action=exec=sh", shell.OPTION)
 
+    def test_end_of_options(self):
+        # After "--" the program reads names and values, even ones that start with "-".
+        self.check("tar -czf out.tgz -- -rf", "-rf", shell.WORD)
+        self.check("tar -czf out.tgz -- x --checkpoint=1", "x --checkpoint=1", shell.ARGUMENT)
+        # A quoted "--" is part of one argument, and one in an earlier command ends nothing here.
+        self.check("echo 'a -- b' -rf", "-rf", shell.OPTION)
+        self.check("cd /tmp -- ; tar -rf x", "-rf", shell.OPTION)
+
     def test_coincidence(self):
         self.check("ping -c 1 127.0.0.1", "ing", None)
 
@@ -32,6 +40,8 @@ class ShellClassification(unittest.TestCase):
         self.assertEqual(shell.classify_argv(["ping", "-c", "1", "--help"], "--help"), shell.OPTION)
         self.assertEqual(shell.classify_argv(["/usr/bin/whoami"], "/usr/bin/whoami"), shell.EXECUTABLE)
         self.assertIsNone(shell.classify_argv(["ping", "-c", "1", "--help"], "--help", skip=[3]))
+        self.assertIsNone(shell.classify_argv(["tar", "-czf", "out.tgz", "--", "-rf"], "-rf"))
+        self.assertEqual(shell.classify_argv(["rm", "--", "x"], "--"), shell.OPTION)
 
 
 if __name__ == "__main__":

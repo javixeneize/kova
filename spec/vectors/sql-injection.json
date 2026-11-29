@@ -1,0 +1,152 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "sql-injection",
+  "cwe": "CWE-89",
+  "about": "SQL statements across SQLite, PostgreSQL and MySQL: escaping a literal or adding SQL syntax is an exploit; sitting inside one literal, number or identifier is vulnerable; parameterized or static queries are safe.",
+  "vectors": [
+    {
+      "id": "sql-sqlite-or-tautology",
+      "about": "Classic quote breakout with OR tautology",
+      "sink": "sql",
+      "dialect": "sqlite",
+      "statement": "SELECT * FROM users WHERE name = '' OR '1'='1'",
+      "input": "' OR '1'='1",
+      "expect": "exploit"
+    },
+    {
+      "id": "sql-sqlite-union",
+      "about": "UNION SELECT injection",
+      "sink": "sql",
+      "dialect": "sqlite",
+      "statement": "SELECT id, name FROM users WHERE id = 1 UNION SELECT 1, password FROM admins",
+      "input": "1 UNION SELECT 1, password FROM admins",
+      "expect": "exploit"
+    },
+    {
+      "id": "sql-sqlite-comment",
+      "about": "Comment truncation breaking out of literal",
+      "sink": "sql",
+      "dialect": "sqlite",
+      "statement": "SELECT * FROM users WHERE name = 'admin'--' AND active = 1",
+      "input": "admin'--",
+      "expect": "exploit"
+    },
+    {
+      "id": "sql-sqlite-unclosed-quote",
+      "about": "Short lone quote breaking query syntax",
+      "sink": "sql",
+      "dialect": "sqlite",
+      "statement": "SELECT * FROM users WHERE name = '''",
+      "input": "'",
+      "expect": "exploit"
+    },
+    {
+      "id": "sql-sqlite-literal-concat",
+      "about": "Harmless string concatenated inside quotes",
+      "sink": "sql",
+      "dialect": "sqlite",
+      "statement": "SELECT * FROM users WHERE name = 'alice'",
+      "input": "alice",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "sql-sqlite-number-concat",
+      "about": "Numeric value concatenated into query",
+      "sink": "sql",
+      "dialect": "sqlite",
+      "statement": "SELECT * FROM orders WHERE id = 12345",
+      "input": "12345",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "sql-sqlite-identifier-order",
+      "about": "User input choosing ORDER BY column",
+      "sink": "sql",
+      "dialect": "sqlite",
+      "statement": "SELECT * FROM users ORDER BY username",
+      "input": "username",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "sql-sqlite-parameterized",
+      "about": "Safe parameterized placeholder query",
+      "sink": "sql",
+      "dialect": "sqlite",
+      "statement": "SELECT * FROM users WHERE name = ?",
+      "input": "' OR '1'='1",
+      "expect": "none"
+    },
+    {
+      "id": "sql-sqlite-static-coincidence",
+      "about": "Substring inside static SQL keyword is a coincidence",
+      "sink": "sql",
+      "dialect": "sqlite",
+      "statement": "SELECT * FROM users WHERE active = 1",
+      "input": "user",
+      "expect": "none"
+    },
+    {
+      "id": "sql-pg-dollar-quote-break",
+      "about": "PostgreSQL dollar-quoted string breakout",
+      "sink": "sql",
+      "dialect": "postgres",
+      "statement": "SELECT * FROM notes WHERE body = $$hi$$ OR 1=1--$$",
+      "input": "hi$$ OR 1=1--",
+      "expect": "exploit"
+    },
+    {
+      "id": "sql-pg-backslash-stays-literal",
+      "about": "PostgreSQL standard_conforming_strings keeps trailing backslash inside literal",
+      "sink": "sql",
+      "dialect": "postgres",
+      "statement": "SELECT * FROM users WHERE name = 'abc\\'",
+      "input": "abc\\",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "sql-pg-parameterized",
+      "about": "PostgreSQL $1 bind placeholder is safe",
+      "sink": "sql",
+      "dialect": "postgres",
+      "statement": "SELECT * FROM users WHERE name = $1",
+      "input": "' OR '1'='1",
+      "expect": "none"
+    },
+    {
+      "id": "sql-mysql-backslash-escape",
+      "about": "MySQL trailing backslash escapes closing quote",
+      "sink": "sql",
+      "dialect": "mysql",
+      "statement": "SELECT * FROM users WHERE name = 'abc\\' AND role = 'guest'",
+      "input": "abc\\",
+      "expect": "exploit"
+    },
+    {
+      "id": "sql-mysql-system-var",
+      "about": "MySQL @@version system variable injection",
+      "sink": "sql",
+      "dialect": "mysql",
+      "statement": "SELECT name FROM users WHERE name = '' UNION SELECT @@version--'",
+      "input": "' UNION SELECT @@version--",
+      "expect": "exploit"
+    },
+    {
+      "id": "sql-mysql-hash-comment",
+      "about": "MySQL # comment truncation",
+      "sink": "sql",
+      "dialect": "mysql",
+      "statement": "SELECT * FROM users WHERE name = 'admin'#' AND pass = 'x'",
+      "input": "admin'#",
+      "expect": "exploit"
+    },
+    {
+      "id": "sql-mysql-parameterized",
+      "about": "MySQL %s placeholder is safe",
+      "sink": "sql",
+      "dialect": "mysql",
+      "statement": "SELECT * FROM users WHERE name = %s",
+      "input": "admin'#",
+      "expect": "none"
+    }
+  ]
+}

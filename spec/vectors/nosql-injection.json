@@ -1,0 +1,101 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "nosql-injection",
+  "cwe": "CWE-943",
+  "about": "MongoDB queries: request-supplied operator objects, dynamic operator keys, or JavaScript syntax in $where are exploits; plain request strings in $where are vulnerable; plain data values in filters are safe.",
+  "vectors": [
+    {
+      "id": "nosql-ne-operator-object",
+      "about": "Request JSON supplies {$ne: null} operator object",
+      "sink": "mongo",
+      "query": [
+        {
+          "user": "admin",
+          "password": {
+            "$ne": null
+          }
+        }
+      ],
+      "input": "{\"$ne\": null}",
+      "expect": "exploit"
+    },
+    {
+      "id": "nosql-merged-operator-dict",
+      "about": "Server merges extra field into request operator dict",
+      "sink": "mongo",
+      "query": [
+        {
+          "$ne": "",
+          "active": true
+        }
+      ],
+      "input": "{\"$ne\": \"\"}",
+      "expect": "exploit"
+    },
+    {
+      "id": "nosql-chosen-operator-key",
+      "about": "Request input chooses MongoDB operator key",
+      "sink": "mongo",
+      "query": [
+        {
+          "age": {
+            "$gt": 0
+          }
+        }
+      ],
+      "input": "$gt",
+      "expect": "exploit"
+    },
+    {
+      "id": "nosql-where-js-exploit",
+      "about": "Request input breaks out of $where JavaScript string",
+      "sink": "mongo",
+      "query": [
+        {
+          "$where": "this.name == 'x' || '1'=='1'"
+        }
+      ],
+      "input": "x' || '1'=='1",
+      "expect": "exploit"
+    },
+    {
+      "id": "nosql-where-js-vulnerable",
+      "about": "Harmless request value concatenated into $where JavaScript",
+      "sink": "mongo",
+      "query": [
+        {
+          "$where": "this.name == 'alice'"
+        }
+      ],
+      "input": "alice",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "nosql-plain-filter-value",
+      "about": "Plain string value in MongoDB filter is data, not injection",
+      "sink": "mongo",
+      "query": [
+        {
+          "user": "alice",
+          "role": "member"
+        }
+      ],
+      "input": "alice",
+      "expect": "none"
+    },
+    {
+      "id": "nosql-hardcoded-operator-with-plain-value",
+      "about": "Static $eq operator with plain user value is safe",
+      "sink": "mongo",
+      "query": [
+        {
+          "user": {
+            "$eq": "alice"
+          }
+        }
+      ],
+      "input": "alice",
+      "expect": "none"
+    }
+  ]
+}

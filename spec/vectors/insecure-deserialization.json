@@ -1,0 +1,80 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "insecure-deserialization",
+  "cwe": "CWE-502",
+  "about": "Unsafe deserialization: payloads invoking code-execution gadgets or unsafe YAML Python tags are exploits; benign untrusted data passed to pickle/unsafe YAML is vulnerable; static data is safe.",
+  "vectors": [
+    {
+      "id": "deser-pickle-os-system",
+      "about": "Pickle invoking os.system",
+      "sink": "deserialize",
+      "languages": [
+        "python"
+      ],
+      "format": "pickle",
+      "data_base64": "Y29zCnN5c3RlbQooUydpZCcKdFIu",
+      "input": "Y29zCnN5c3RlbQooUydpZCcKdFIu",
+      "expect": "exploit"
+    },
+    {
+      "id": "deser-pickle-logging-gadget",
+      "about": "Pickle invoking logging.config.listen",
+      "sink": "deserialize",
+      "languages": [
+        "python"
+      ],
+      "format": "pickle",
+      "data_base64": "Y2xvZ2dpbmcuY29uZmlnCmxpc3RlbgoodFIu",
+      "input": "Y2xvZ2dpbmcuY29uZmlnCmxpc3RlbgoodFIu",
+      "expect": "exploit"
+    },
+    {
+      "id": "deser-pickle-benign-dict",
+      "about": "Benign dict unpickled from request",
+      "sink": "deserialize",
+      "languages": [
+        "python"
+      ],
+      "format": "pickle",
+      "data_base64": "gASVJAAAAAAAAAB9lCiMBHVzZXKUjAVhbGljZZSMBHJvbGWUjAZ2aWV3ZXKUdS4=",
+      "input": "gASVJAAAAAAAAAB9lCiMBHVzZXKUjAVhbGljZZSMBHJvbGWUjAZ2aWV3ZXKUdS4=",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "deser-pickle-static-safe",
+      "about": "Static pickle unrelated to request input",
+      "sink": "deserialize",
+      "languages": [
+        "python"
+      ],
+      "format": "pickle",
+      "data_base64": "gASVDgAAAAAAAAB9lIwGY2FjaGVklIhzLg==",
+      "input": "alice",
+      "expect": "none"
+    },
+    {
+      "id": "deser-yaml-python-apply",
+      "about": "Unsafe YAML invoking !!python/object/apply",
+      "sink": "deserialize",
+      "languages": [
+        "python"
+      ],
+      "format": "yaml",
+      "data": "!!python/object/apply:os.system ['id']",
+      "input": "!!python/object/apply:os.system ['id']",
+      "expect": "exploit"
+    },
+    {
+      "id": "deser-yaml-benign-untrusted",
+      "about": "Benign YAML passed to unsafe loader",
+      "sink": "deserialize",
+      "languages": [
+        "python"
+      ],
+      "format": "yaml",
+      "data": "user: alice\nrole: viewer",
+      "input": "user: alice\nrole: viewer",
+      "expect": "vulnerable"
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "path-traversal",
+  "cwe": "CWE-22",
+  "about": "File paths: '..' traversal, NUL bytes, or whole paths to sensitive system/secret files are exploits; picking a file name or non-sensitive path is vulnerable; static paths are safe.",
+  "vectors": [
+    {
+      "id": "path-dotdot-relative",
+      "about": "Relative parent-directory traversal",
+      "sink": "path",
+      "path": "/srv/uploads/../secret.txt",
+      "input": "../secret.txt",
+      "expect": "exploit"
+    },
+    {
+      "id": "path-dotdot-windows",
+      "about": "Backslash parent-directory traversal",
+      "sink": "path",
+      "path": "C:\\app\\public\\..\\..\\boot.ini",
+      "input": "..\\..\\boot.ini",
+      "expect": "exploit"
+    },
+    {
+      "id": "path-sensitive-etc-passwd",
+      "about": "Whole path targeting /etc/passwd",
+      "sink": "path",
+      "path": "/etc/passwd",
+      "input": "/etc/passwd",
+      "expect": "exploit"
+    },
+    {
+      "id": "path-sensitive-ssh-key",
+      "about": "Whole path targeting .ssh private key",
+      "sink": "path",
+      "path": "/home/app/.ssh/id_rsa",
+      "input": "/home/app/.ssh/id_rsa",
+      "expect": "exploit"
+    },
+    {
+      "id": "path-nul-byte",
+      "about": "NUL byte truncation",
+      "sink": "path",
+      "path": "/srv/uploads/avatar.png\u0000.txt",
+      "input": "avatar.png\u0000.txt",
+      "expect": "exploit"
+    },
+    {
+      "id": "path-benign-filename",
+      "about": "Harmless filename concatenated into directory",
+      "sink": "path",
+      "path": "/srv/uploads/hello.txt",
+      "input": "hello.txt",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "path-nonsensitive-absolute",
+      "about": "Whole path pointing nowhere sensitive is vulnerable, not exploit",
+      "sink": "path",
+      "path": "/Users/me/videos/demo.mp4",
+      "input": "/Users/me/videos/demo.mp4",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "path-static-safe",
+      "about": "Static file path unrelated to request input",
+      "sink": "path",
+      "path": "/srv/app/config.json",
+      "input": "alice",
+      "expect": "none"
+    }
+  ]
+}

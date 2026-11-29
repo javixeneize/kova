@@ -1,0 +1,48 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "insecure-cookie",
+  "cwe": "CWE-1004",
+  "about": "Set-Cookie headers missing HttpOnly, SameSite, or Secure (over HTTPS) are vulnerable; fully hardened cookies and Max-Age=0 deletion cookies are safe.",
+  "vectors": [
+    {
+      "id": "cookie-missing-all-flags",
+      "about": "Session cookie missing HttpOnly and SameSite",
+      "sink": "cookie",
+      "set_cookie": "session_id=abc123; Path=/",
+      "https": false,
+      "expect": "vulnerable"
+    },
+    {
+      "id": "cookie-missing-secure-https",
+      "about": "Cookie over HTTPS missing Secure flag",
+      "sink": "cookie",
+      "set_cookie": "session_id=abc123; HttpOnly; SameSite=Lax; Path=/",
+      "https": true,
+      "expect": "vulnerable"
+    },
+    {
+      "id": "cookie-hardened-https-safe",
+      "about": "Cookie with HttpOnly, SameSite=Lax, and Secure over HTTPS",
+      "sink": "cookie",
+      "set_cookie": "session_id=abc123; HttpOnly; SameSite=Lax; Secure; Path=/",
+      "https": true,
+      "expect": "none"
+    },
+    {
+      "id": "cookie-hardened-http-safe",
+      "about": "Cookie with HttpOnly and SameSite=Strict over plain HTTP",
+      "sink": "cookie",
+      "set_cookie": "session_id=abc123; HttpOnly; SameSite=Strict; Path=/",
+      "https": false,
+      "expect": "none"
+    },
+    {
+      "id": "cookie-deletion-max-age-zero",
+      "about": "Cookie deletion with Max-Age=0 is ignored",
+      "sink": "cookie",
+      "set_cookie": "session_id=; Max-Age=0; Path=/",
+      "https": true,
+      "expect": "none"
+    }
+  ]
+}

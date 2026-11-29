@@ -1,0 +1,82 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "ldap-injection",
+  "cwe": "CWE-90",
+  "about": "LDAP search filters and DNs: breaking filter structure, injecting wildcards, or splitting a DN is an exploit; unescaped value interpolation is vulnerable; library-escaped or static filters/DNs are safe.",
+  "vectors": [
+    {
+      "id": "ldap-filter-structure-bypass",
+      "about": "Filter parenthesis and OR breakout",
+      "sink": "ldap-filter",
+      "filter": "(&(uid=alice)(|(userPassword=*)(userPassword=x)))",
+      "input": "alice)(|(userPassword=*",
+      "expect": "exploit"
+    },
+    {
+      "id": "ldap-filter-wildcard",
+      "about": "Wildcard * login bypass",
+      "sink": "ldap-filter",
+      "filter": "(&(uid=*)(userPassword=secret))",
+      "input": "*",
+      "expect": "exploit"
+    },
+    {
+      "id": "ldap-filter-unclosed",
+      "about": "Short parenthesis leaving filter broken",
+      "sink": "ldap-filter",
+      "filter": "(uid=a))",
+      "input": ")",
+      "expect": "exploit"
+    },
+    {
+      "id": "ldap-filter-unescaped-value",
+      "about": "Unescaped benign username in filter",
+      "sink": "ldap-filter",
+      "filter": "(&(uid=alice)(active=true))",
+      "input": "alice",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "ldap-filter-escaped-safe",
+      "about": "Filter value escaped via LDAP library helper is safe",
+      "sink": "ldap-filter",
+      "filter": "(&(uid=alice)(active=true))",
+      "input": "alice",
+      "escaped": "filter",
+      "expect": "none"
+    },
+    {
+      "id": "ldap-filter-static-safe",
+      "about": "Static filter unrelated to request input",
+      "sink": "ldap-filter",
+      "filter": "(objectClass=person)",
+      "input": "bob",
+      "expect": "none"
+    },
+    {
+      "id": "ldap-dn-comma-injection",
+      "about": "Comma injects extra RDN component",
+      "sink": "ldap-dn",
+      "dn": "uid=alice,ou=admins,ou=people,dc=example",
+      "input": "alice,ou=admins",
+      "expect": "exploit"
+    },
+    {
+      "id": "ldap-dn-unescaped-value",
+      "about": "Unescaped benign RDN value",
+      "sink": "ldap-dn",
+      "dn": "uid=alice,ou=people,dc=example",
+      "input": "alice",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "ldap-dn-escaped-safe",
+      "about": "DN value escaped via escape_rdn is safe",
+      "sink": "ldap-dn",
+      "dn": "uid=alice,ou=people,dc=example",
+      "input": "alice",
+      "escaped": "dn",
+      "expect": "none"
+    }
+  ]
+}

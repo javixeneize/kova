@@ -1,0 +1,62 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "open-redirect",
+  "cwe": "CWE-601",
+  "about": "3xx Location headers: redirecting to an external host (including protocol-relative and backslash tricks) or javascript:/data: is an exploit; choosing an on-site path is vulnerable; static redirects are safe.",
+  "vectors": [
+    {
+      "id": "redirect-external-https",
+      "about": "External HTTPS host",
+      "sink": "redirect",
+      "location": "https://evil.example/phish",
+      "host": "app.example",
+      "input": "https://evil.example/phish",
+      "expect": "exploit"
+    },
+    {
+      "id": "redirect-protocol-relative",
+      "about": "Protocol-relative //evil.example",
+      "sink": "redirect",
+      "location": "//evil.example/phish",
+      "host": "app.example",
+      "input": "//evil.example/phish",
+      "expect": "exploit"
+    },
+    {
+      "id": "redirect-backslash-bypass",
+      "about": "Backslash authority confusion https://evil.example\\@app.example",
+      "sink": "redirect",
+      "location": "https://evil.example\\@app.example",
+      "host": "app.example",
+      "input": "https://evil.example\\@app.example",
+      "expect": "exploit"
+    },
+    {
+      "id": "redirect-javascript-scheme",
+      "about": "javascript: script redirect",
+      "sink": "redirect",
+      "location": "javascript:alert(1)",
+      "host": "app.example",
+      "input": "javascript:alert(1)",
+      "expect": "exploit"
+    },
+    {
+      "id": "redirect-onsite-path",
+      "about": "User chooses relative path on same site",
+      "sink": "redirect",
+      "location": "/dashboard?tab=1",
+      "host": "app.example",
+      "input": "/dashboard?tab=1",
+      "expect": "vulnerable"
+    },
+    {
+      "id": "redirect-static-safe",
+      "about": "Static redirect unrelated to request input",
+      "sink": "redirect",
+      "location": "/login",
+      "host": "app.example",
+      "input": "alice",
+      "expect": "none"
+    }
+  ]
+}
