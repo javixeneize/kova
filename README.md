@@ -6,12 +6,12 @@
 
 <h3 align="center">Find the flaws. Stop the attacks.</h3>
 
+Kova lives inside your app. It watches every request, points at the code an attacker could abuse, and
+shuts the door on the attacks that try.
+
 <p align="center">
   <img src="docs/images/applications.png" alt="Kova's home: every app, its open vulnerabilities and the attacks on it" width="900">
 </p>
-
-Kova lives inside your app. It watches every request, points at the code an attacker could abuse, and
-shuts the door on the attacks that try.
 
 ## ✨ Why Kova
 
