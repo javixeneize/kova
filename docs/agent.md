@@ -269,7 +269,11 @@ Launcher flags populate these environment variables; when running without `kova`
   directly to `lxml` or `pickle.load` are skipped so the agent never consumes the app's stream.
 - **MySQL SQL modes**: statements are tokenized under default MySQL mode; non-default `ANSI_QUOTES`
   or `NO_BACKSLASH_ESCAPES` can affect edge cases.
-- **Stored & DOM XSS**: stored XSS across database round-trips and browser-side DOM XSS are outside
+- **Stored & DOM XSS**: stored XSS across database round-trips and browser client-side SPA/DOM XSS are outside
   the scope of a single-request backend agent.
+- **Serverless / AWS Lambda**: native FaaS event adapters (API Gateway/ALB) and pre-freeze synchronous
+  telemetry flushing are planned in Phase 4 (`#27`–`#30`). Today, Lambda functions only trigger Kova
+  when wrapped behind an HTTP framework adapter (e.g. Mangum or AWS Lambda Web Adapter), and background
+  telemetry flush is not guaranteed before execution freeze.
 - **Regex hook overhead**: the `re` hook inspects regex calls inside requests. For regex-heavy
   workloads, disable it with `IAST_DISABLE=regex-injection`.

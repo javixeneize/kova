@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/javixeneize/kova/actions/workflows/ci.yml"><img src="https://github.com/javixeneize/kova/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0f766e" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white" alt="Python 3.9+">
   <img src="https://img.shields.io/badge/node.js-18%2B-339933?logo=nodedotjs&logoColor=white" alt="Node.js 18+">
   <img src="https://img.shields.io/badge/java-11%2B-ed8b00?logo=openjdk&logoColor=white" alt="Java 11+">
@@ -22,6 +23,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#attach-agent">Attach to your app</a> ·
   <a href="#dashboard">Dashboard</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#what-it-catches">Detection rules</a> ·
@@ -39,7 +41,7 @@ process, with no code changes and zero third-party agent dependencies, and watch
 
 A self-contained collector and dashboard bring it all together: every app, its open vulnerabilities, the attacks on it, the endpoints your tests really exercised, an attack-surface map, and a live stream.
 
-> **Why *Kova*?** *Kova* comes from **Finnish**, where it means *hard, tough, solid, resilient* — the goal of hardening web applications from the inside so runtime attacks break against them instead of breaking in (also echoed by the faceted crystal **K** emblem).
+> **About the name:** *Kova* comes from **Finnish**, where it means *hard, tough, solid, resilient* — the goal of hardening web applications from the inside so runtime attacks break against them instead of breaking in.
 
 <p align="center">
   <img src="docs/images/applications.png" alt="Kova's home: every app, its open vulnerabilities and the attacks on it" width="900">
@@ -49,7 +51,7 @@ A self-contained collector and dashboard bring it all together: every app, its o
 
 - 🔍 **It sees what really runs.** No guessing from static source code: Kova inspects the actual SQL, command, file path, XML, pickle, or URL your app is about to execute, with the request's values already in it.
 - 🎯 **Flaw or attack, told apart.** A harmless value reaching unsafe code is a *vulnerability* to fix. A malicious payload that alters syntax or target is an *attack* — and in `block` mode it never gets to run.
-- 🧩 **Zero code changes.** Prefix your start command with `kova` (or set `PYTHONPATH` in Docker/Kubernetes). The agent itself uses only the Python standard library.
+- 🧩 **Zero code changes.** Wrap your start command (`kova`, `kova-node`, or `-javaagent`) or set one environment variable (`PYTHONPATH`, `NODE_OPTIONS`, or `JAVA_TOOL_OPTIONS`) in Docker and Kubernetes.
 - 📊 **Everything in one place.** Multi-app overview, vulnerability triage with notes, attack history, route execution coverage, interactive endpoint-to-sink SVG map, and live SSE feed.
 - 🧹 **Numbers you can trust.** A vulnerability counts once (with its attacks folded in), attacks keep a 30-day history, and triage decisions on code apply consistently to its attacks.
 - 🔒 **Safe by design.** Sensitive headers, cookies, password/token parameters, and inline `Bearer`/`Basic` tokens are scrubbed before leaving the process; agent errors never crash your app.
@@ -92,7 +94,73 @@ kova --mode block --collector http://localhost:8800 --service rules-demo -- \
 kova --collector http://localhost:8800 --service shop -- python -m uvicorn main:app --port 8000
 ```
 
-> 👉 [docs/testing.md](docs/testing.md) has copy-pasteable commands for every rule, live FastAPI/Django servers with `curl`, and the full test suite.
+> 👉 [docs/testing.md](docs/testing.md) has copy-pasteable walkthroughs for Python, Node.js, and Java demos, live `curl` examples, and the full test suite.
+
+<a id="attach-agent"></a>
+## 🔌 Attach Kova to your app
+
+You never import Kova in your application code. Start the collector once (`kova-server`, listening on `http://localhost:8800`), then start your app through the agent for your stack. Add `IAST_MODE=block` (or `--mode block`) whenever you want RASP blocking (`403`) on confirmed exploits.
+
+### 🐍 Python (Flask, FastAPI / Starlette, Django, Gunicorn)
+
+Install the Python agent (`pip install -e .` from this repo), then prefix your start command with `kova`:
+
+```sh
+# Flask / FastAPI / Django / Gunicorn
+kova --collector http://localhost:8800 --service my-py-api -- python -m uvicorn main:app --port 8000
+kova --collector http://localhost:8800 --service my-py-api -- gunicorn -w 4 app:app
+```
+
+In Docker or Kubernetes (no CLI wrapper needed):
+
+```sh
+PYTHONPATH=/opt/kova/iast_agent/bootstrap \
+IAST_COLLECTOR=http://kova-collector:8800 IAST_SERVICE=my-py-api IAST_MODE=report \
+gunicorn -w 4 app:app
+```
+
+Full Python guide (settings, WSGI, Docker/K8s, CI): [docs/agent.md](docs/agent.md).
+
+### 🟩 Node.js / TypeScript (Express, Fastify, Koa, NestJS, SSR servers)
+
+Point Node at `agents/node/` (zero runtime dependencies — no `npm install` needed in production):
+
+```sh
+# CLI launcher (CommonJS or ESM)
+node /path/to/kova/agents/node/bin/kova-node.js \
+  --collector http://localhost:8800 --service my-node-api -- node server.js
+
+# Or attach directly with NODE_OPTIONS (Docker / Kubernetes / pm2 / npm scripts)
+NODE_OPTIONS="--require /path/to/kova/agents/node/register.cjs" \
+IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-node-api IAST_MODE=report \
+node server.js
+
+# Native ESM ("type": "module")
+NODE_OPTIONS="--import /path/to/kova/agents/node/register.mjs" \
+IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-node-api \
+node server.mjs
+```
+
+Full Node.js guide (Express/Fastify/Koa/NestJS, TypeScript source maps, Docker/K8s, CI): [docs/agent-node.md](docs/agent-node.md).
+
+### ☕ Java / JVM (Spring Boot / MVC, WebFlux, Servlet, Tomcat, Jetty)
+
+Build the single shaded JAR once (`mvn -f agents/java/pom.xml package` -> `agents/java/target/kova-agent.jar`), then attach via `-javaagent` or `JAVA_TOOL_OPTIONS`:
+
+```sh
+# Direct -javaagent
+IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-spring-api IAST_MODE=report \
+java -javaagent:/opt/kova/kova-agent.jar -jar app.jar
+
+# Or zero-touch via JAVA_TOOL_OPTIONS (Docker / Kubernetes / systemd)
+JAVA_TOOL_OPTIONS="-javaagent:/opt/kova/kova-agent.jar" \
+IAST_COLLECTOR=http://kova-collector:8800 IAST_SERVICE=my-spring-api IAST_MODE=block \
+java -jar app.jar
+```
+
+Full Java guide (Spring Boot, Maven/Gradle test integration, Docker/K8s, CI): [docs/agent-java.md](docs/agent-java.md).
+
+> **Scope note:** Kova instruments **backend services and server-side SSR / BFF layers** (Express, Fastify, Spring Boot, Django, FastAPI, Next.js/Nuxt server routes, etc.). Client-side browser SPA / DOM execution (DOM XSS, `innerHTML`, `localStorage`) is out of scope. **Go** (Phase 3) and native **Serverless / AWS Lambda & Cloud Functions** (Phase 4) are tracked in the [multi-language roadmap](https://github.com/javixeneize/kova/issues/16).
 
 <a id="dashboard"></a>
 ## 🖼️ A look around
@@ -197,4 +265,10 @@ kova/
 └── examples/          Helper script for driving the iast-demo Flask app
 ```
 
-The CLI commands are `kova` and `kova-server`; the Python packages keep their module names `iast_agent` and `iast_server`.
+The CLI commands are `kova`, `kova-node`, and `kova-server`; the Python packages keep their module names `iast_agent` and `iast_server`.
+
+## 📄 License & Community
+
+- **License**: [MIT](LICENSE) (third-party attributions, including shaded Apache-2.0 ByteBuddy in `kova-agent.jar`, are listed in [NOTICE](NOTICE)).
+- **Security**: please report vulnerabilities in Kova itself privately via [SECURITY.md](SECURITY.md).
+- **Contributing**: see [CONTRIBUTING.md](CONTRIBUTING.md), our [Code of Conduct](CODE_OF_CONDUCT.md), and the [Changelog](CHANGELOG.md).
