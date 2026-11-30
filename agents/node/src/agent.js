@@ -1,0 +1,180 @@
+'use strict';
+
+const path = require('node:path');
+const { Config } = require('./config');
+const context = require('./context');
+const coverage = require('./coverage');
+const { KovaBlocked } = require('./errors');
+const hook = require('./hook');
+const identity = require('./identity');
+const log = require('./log');
+const reporter = require('./reporter');
+const { RULES } = require('./rules');
+const scrub = require('./scrub');
+const sender = require('./sender');
+
+let currentConfig = Config.fromEnv();
+let installed = false;
+let exitSummaryHooked = false;
+
+function scriptName() {
+  const argv1 = process.argv && process.argv[1];
+  return argv1 ? path.basename(argv1) : 'node-app';
+}
+
+function serviceName() {
+  return currentConfig.service || scriptName();
+}
+
+function config() {
+  return currentConfig;
+}
+
+function setConfig(cfg) {
+  currentConfig = cfg instanceof Config ? cfg : new Config(cfg || {});
+  sender.configure(currentConfig.collector, currentConfig.token);
+  return currentConfig;
+}
+
+function isInstalled() {
+  return installed;
+}
+
+function clip(text, limit) {
+  const str = String(text === undefined || text === null ? '' : text);
+  return str.length <= limit ? str : `${str.slice(0, limit - 3)}...`;
+}
+
+/**
+ * Record a finding and return it (with `blocked: true` when RASP must abort the call).
+ */
+function emit(ctx, ruleSpec, sink, sinkValue, source, opts = {}) {
+  const {
+    location = null,
+    blockable = true,
+    redact = false,
+    repeat = true,
+  } = opts;
+  const { rule: ruleName, cwe, kind, confidence, message, severity: explicitSeverity } = ruleSpec;
+  const cfg = currentConfig;
+  if (cfg.disabled.has(ruleName)) {
+    return null;
+  }
+
+  const known = RULES[ruleName];
+  const severity = known ? known.severity : explicitSeverity || 'medium';
+
+  let safeSinkValue = String(sinkValue === undefined || sinkValue === null ? '' : sinkValue);
+  let safeValue = source && source.value !== undefined ? String(source.value) : '';
+  if (safeValue && (redact || scrub.isSensitiveSource(source))) {
+    safeSinkValue = safeSinkValue.split(safeValue).join('<redacted>');
+    safeValue = '<redacted>';
+  }
+  safeSinkValue = scrub.scrubSecrets(ctx, safeSinkValue);
+
+  const cweStr = typeof cwe === 'number' ? `CWE-${cwe}` : String(cwe || (known ? `CWE-${known.cwe}` : ''));
+
+  const finding = {
+    rule: ruleName,
+    ...(cweStr ? { cwe: cweStr } : {}),
+    kind,
+    severity,
+    confidence: confidence || 'high',
+    message: message || ruleName,
+    sink: String(sink || ''),
+    sink_value: clip(safeSinkValue, 500),
+    source: {
+      origin: (source && source.origin) || 'unknown',
+      name: (source && source.name) || '',
+      value: clip(safeValue, 200),
+    },
+    request: {
+      method: (ctx && ctx.method) || 'GET',
+      path: (ctx && ctx.path) || '/',
+      framework: (ctx && ctx.framework) || 'http',
+    },
+    service: serviceName(),
+    mode: cfg.mode,
+    blocked: Boolean(blockable && cfg.mode === 'block' && kind === 'exploit'),
+    ...identity.fields(),
+  };
+
+  reporter.record(finding, cfg.output, { quiet: cfg.quiet, location, repeat });
+  return finding;
+}
+
+/**
+ * Execute sink analysis fail-open for the active RequestContext.
+ * Throws `KovaBlocked` if `mode === "block"` and the analyzer emits a blocked exploit.
+ */
+function guarded(analyzeFn) {
+  if (!currentConfig.enabled || context.busy()) return null;
+  const ctx = context.current();
+  if (!ctx) return null;
+  let finding = null;
+  try {
+    finding = context.guard(() => analyzeFn(ctx));
+  } catch (err) {
+    log.debug('analysis failed', err);
+    return null;
+  }
+  if (finding && finding.blocked) {
+    throw new KovaBlocked(finding);
+  }
+  return finding;
+}
+
+function install(overrides = {}) {
+  const cfg = Config.fromEnv(overrides);
+  currentConfig = cfg;
+  if (!cfg.enabled) {
+    return false;
+  }
+  if (installed) {
+    sender.configure(cfg.collector, cfg.token);
+    return true;
+  }
+
+  sender.configure(cfg.collector, cfg.token);
+  coverage.configure({
+    getService: serviceName,
+    hasCollector: () => Boolean(currentConfig.collector),
+  });
+  context.onRequestEnd((ctx) => coverage.record(ctx));
+  hook.installHookLoader();
+
+  if (!exitSummaryHooked) {
+    exitSummaryHooked = true;
+    process.on('exit', () => {
+      if (!currentConfig.launched && !currentConfig.quiet && reporter.count() > 0) {
+        log.info(`${reporter.count()} finding(s) written to ${currentConfig.output}`);
+      }
+    });
+  }
+
+  installed = true;
+  return true;
+}
+
+function uninstall() {
+  hook.uninstallHookLoader();
+  installed = false;
+}
+
+function reset() {
+  reporter.reset();
+  coverage.reset();
+  sender.reset();
+}
+
+module.exports = {
+  install,
+  uninstall,
+  reset,
+  isInstalled,
+  config,
+  setConfig,
+  serviceName,
+  emit,
+  guarded,
+};

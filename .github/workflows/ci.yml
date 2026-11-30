@@ -127,7 +127,24 @@ jobs:
           test -n "$(find iast_server/static/assets -name 'index-*.js')"
           test -n "$(find iast_server/static/assets -name 'index-*.css')"
 
-  # 5. Docs link/anchor integrity and CLI SARIF 2.1.0 smoke test.
+  # 5. Node.js agent tests across supported Node versions.
+  node-agent:
+    name: Node.js agent (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["20", "22"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: Run Node.js agent test suite
+        working-directory: agents/node
+        run: npm test
+
+  # 6. Docs link/anchor integrity and CLI SARIF 2.1.0 smoke test.
   docs-and-sarif:
     name: Docs links & SARIF smoke check
     runs-on: ubuntu-latest

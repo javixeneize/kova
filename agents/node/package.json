@@ -1,0 +1,41 @@
+{
+  "name": "@kova/agent",
+  "version": "0.1.0",
+  "description": "Kova runtime IAST + RASP agent for Node.js — zero code changes, zero runtime dependencies.",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./register": {
+      "import": "./register.mjs",
+      "require": "./register.cjs",
+      "default": "./register.cjs"
+    },
+    "./register.cjs": "./register.cjs",
+    "./register.mjs": "./register.mjs",
+    "./loader.mjs": "./src/loader.mjs"
+  },
+  "bin": {
+    "kova-node": "./bin/kova-node.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "register.cjs",
+    "register.mjs"
+  ],
+  "keywords": [
+    "kova",
+    "iast",
+    "rasp",
+    "security",
+    "appsec",
+    "sarif"
+  ],
+  "license": "MIT"
+}

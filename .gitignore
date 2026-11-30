@@ -19,6 +19,13 @@ dist/
 # Dashboard dependencies (the built dashboard in iast_server/static is committed)
 dashboard/node_modules/
 
+# Node.js agent dependencies
+agents/node/node_modules/
+
+# Java agent build outputs
+agents/java/target/
+agents/java/*/target/
+
 # Local files
 .DS_Store
 .claude/
