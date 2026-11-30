@@ -44,8 +44,31 @@ function hasDotdotSegment(filePath, value) {
   return false;
 }
 
+function hasDotdot(value) {
+  return Boolean(value && DOTDOT_RE.test(value));
+}
+
+function normalizedTraversalMatches(filePath, value) {
+  if (!DOTDOT_RE.test(value)) return false;
+  // Extract the non-traversal tail after the last '..' segment (e.g. "../../etc/passwd" -> "etc/passwd")
+  const normVal = value.replace(/\\/g, '/');
+  const normPath = filePath.replace(/\\/g, '/');
+  const parts = normVal.split('/').filter(Boolean);
+  let lastDotDot = -1;
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i] === '..') lastDotDot = i;
+  }
+  if (lastDotDot === -1) return false;
+  const tail = parts.slice(lastDotDot + 1).join('/');
+  if (tail.length < 3) return false;
+  return normPath === tail || normPath === `/${tail}` || normPath.endsWith(`/${tail}`);
+}
+
 function classify(filePath, value) {
-  if (!value || !filePath || !filePath.includes(value)) return null;
+  if (!value || !filePath) return null;
+  if (!filePath.includes(value)) {
+    return normalizedTraversalMatches(filePath, value) ? TRAVERSAL : null;
+  }
   if (value.includes('\x00') || (DOTDOT_RE.test(value) && hasDotdotSegment(filePath, value))) {
     return TRAVERSAL;
   }
@@ -71,5 +94,6 @@ module.exports = {
   COMPONENT,
   rank,
   hasMeta,
+  hasDotdot,
   classify,
 };

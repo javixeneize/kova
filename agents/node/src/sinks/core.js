@@ -419,7 +419,22 @@ function checkArgvOrSubshell(ctx, argv, sink) {
 }
 
 function analyzePath(ctx, filePath, sink) {
-  return analyzeGeneric(ctx, filePath, sink, PATH_TABLE, pathRule.classify, pathRule.rank, pathRule.hasMeta, true);
+  if (!filePath || typeof filePath !== 'string') return null;
+  const minimum = agent.config().minLength;
+  const candidates = ctx.sources.filter(
+    (s) =>
+      s.value &&
+      ((filePath.includes(s.value) && (s.value.length >= minimum || pathRule.hasMeta(s.value))) ||
+        pathRule.hasDotdot(s.value))
+  );
+  if (candidates.length === 0) return null;
+  const worst = findWorst(candidates, (val) => pathRule.classify(filePath, val), pathRule.rank);
+  if (!worst) return null;
+  const ruleSpec = PATH_TABLE[worst[0]];
+  if (ruleSpec.kind !== 'exploit' && !frames.callerIsApp()) {
+    return null;
+  }
+  return agent.emit(ctx, ruleSpec, sink, filePath, worst[1]);
 }
 
 function analyzeFetch(ctx, target, sink) {

@@ -170,6 +170,7 @@ jobs:
           MD_FILES = [
               "README.md",
               "docs/agent.md",
+              "docs/agent-node.md",
               "docs/conformance.md",
               "docs/dashboard.md",
               "docs/how-it-works.md",
