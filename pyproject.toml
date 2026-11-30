@@ -40,5 +40,5 @@ kova-server = "iast_server.__main__:main"
 include = ["iast_agent*", "iast_server*"]
 
 [tool.setuptools.package-data]
-iast_agent = ["bootstrap/sitecustomize.py"]
+iast_agent = ["bootstrap/sitecustomize.py", "bootstrap/kova-lambda-wrapper"]
 iast_server = ["static/*.html", "static/*.png", "static/assets/*"]

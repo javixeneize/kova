@@ -1,0 +1,16 @@
+#!/bin/sh
+# AWS Lambda exec wrapper for Kova Node.js agent.
+# Attach a Kova Lambda Layer containing @kova/agent and set:
+#   AWS_LAMBDA_EXEC_WRAPPER=/opt/nodejs/node_modules/@kova/agent/bin/kova-lambda-wrapper
+#   IAST_COLLECTOR=https://kova.example.internal:8800
+#   IAST_MODE=report  # or block
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+REGISTER_CJS="$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)/register.cjs"
+
+if [ -n "${NODE_OPTIONS:-}" ]; then
+  export NODE_OPTIONS="${NODE_OPTIONS} --require ${REGISTER_CJS}"
+else
+  export NODE_OPTIONS="--require ${REGISTER_CJS}"
+fi
+exec "$@"

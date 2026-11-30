@@ -149,6 +149,7 @@ def guarded(analyze: Callable[[RequestContext], Optional[dict]]) -> None:
         log.exception("analysis failed")
         return
     if finding is not None and finding.get("blocked"):
+        ctx.notes["blocked"] = finding
         raise IastBlocked(finding)
 
 
@@ -439,6 +440,8 @@ def emit(ctx: RequestContext, rule: tuple, sink: str, sink_value: str, source: S
         "blocked": blockable and cfg.mode == "block" and kind == "exploit",
         **identity.fields(),
     }
+    if finding["blocked"]:
+        ctx.notes["blocked"] = finding
     reporter.record(finding, cfg.output, quiet=cfg.quiet, location=location, repeat=repeat)
     return finding
 

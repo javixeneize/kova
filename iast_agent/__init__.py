@@ -26,4 +26,11 @@ def flush(timeout_ms=None):
     return agent.flush(timeout_ms=timeout_ms)
 
 
-__all__ = ["IastBlocked", "start", "flush", "__version__"]
+def wrap_lambda(handler):
+    """Wrap an AWS Lambda handler function with Kova IAST + RASP instrumentation."""
+    from .frameworks import lambda_hooks
+
+    return lambda_hooks.wrap_handler(handler)
+
+
+__all__ = ["IastBlocked", "start", "flush", "wrap_lambda", "__version__"]
