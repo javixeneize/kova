@@ -16,6 +16,7 @@ const sender = require('./sender');
 const sources = require('./sources');
 const url = require('./detection/url');
 const responses = require('./sinks/responses');
+const sinks = require('./sinks');
 const frameworks = require('./frameworks');
 
 module.exports = {
@@ -43,6 +44,7 @@ module.exports = {
   sarif,
   scrub,
   sender,
+  sinks,
   sources,
   url,
 };
