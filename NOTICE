@@ -1,0 +1,23 @@
+Kova
+Copyright (c) 2026 Kova Contributors
+
+This repository is licensed under the MIT License (see LICENSE).
+
+Third-Party Components
+----------------------
+
+1. Byte Buddy (shaded inside `agents/java/target/kova-agent.jar`)
+   - Project: https://bytebuddy.net / https://github.com/raphw/byte-buddy
+   - License: Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+   - Relocated under `io.kova.shaded.bytebuddy` when building `kova-agent.jar`.
+
+2. Dashboard frontend build dependencies (`dashboard/`, compiled into `iast_server/static/`)
+   - Vue 3 (MIT License)
+   - Vite (MIT License)
+   - Tailwind CSS (MIT License)
+
+3. Collector server runtime (`kova-server`)
+   - Flask & Werkzeug (BSD-3-Clause License)
+
+The Python agent (`iast_agent/`) and Node.js agent (`agents/node/`) ship with zero
+third-party runtime dependencies.

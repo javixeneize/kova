@@ -1,0 +1,46 @@
+name: Bug report
+description: Report a bug, false positive, false negative, or crash in Kova
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If you are reporting a **security vulnerability in Kova itself** (such as a RASP bypass or collector flaw), please use [GitHub Private Vulnerability Reporting](https://github.com/javixeneize/kova/security/advisories/new) instead of a public issue.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Python agent (iast_agent)
+        - Node.js agent (@kova/agent)
+        - Java agent (kova-agent.jar)
+        - Collector & Dashboard (kova-server)
+        - Documentation / CI / Protocol
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Runtime & Framework
+      placeholder: "e.g. Python 3.12 + FastAPI 0.115 / Node 22 + Express 4 / JDK 21 + Spring Boot 3.3"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug, false positive, or missed detection clearly.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Command, snippet, or HTTP request that reproduces the issue (include `IAST_DEBUG=1` logs if available).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect Kova to report, block, or ignore?

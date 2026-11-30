@@ -198,6 +198,10 @@ jobs:
 
           MD_FILES = [
               "README.md",
+              "SECURITY.md",
+              "CONTRIBUTING.md",
+              "CODE_OF_CONDUCT.md",
+              "CHANGELOG.md",
               "docs/agent.md",
               "docs/agent-node.md",
               "docs/agent-java.md",

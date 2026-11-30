@@ -44,5 +44,14 @@
     "appsec",
     "sarif"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "homepage": "https://github.com/javixeneize/kova#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/javixeneize/kova.git",
+    "directory": "agents/node"
+  },
+  "bugs": {
+    "url": "https://github.com/javixeneize/kova/issues"
+  }
 }

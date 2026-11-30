@@ -1,12 +1,94 @@
-# 🧪 Testing Kova
+# 🧪 Testing & attaching Kova
 
-Two ways to kick the tyres: attack the bundled demo apps by hand, or run the automated test suite. 🥊
+Three things on this page: how to **attach Kova to your own app** (Python, Node.js, or Java), how to
+**exercise the bundled demo apps** by hand, and how to **run the automated test suites**. 🥊
 
 **On this page:**
+[Attach to your own app](#attach-your-app) ·
 [Try it by hand](#try-it-by-hand) ·
 [The test suite](#the-test-suite) ·
 [Building the dashboard](#the-dashboard) ·
 [Troubleshooting](#troubleshooting)
+
+---
+
+<a id="attach-your-app"></a>
+## 🔌 Attach to your own app
+
+Kova requires **zero code changes** in your application. First, start the collector and dashboard in
+one terminal:
+
+```sh
+pip install -e ".[server]"
+kova-server                    # dashboard & collector on http://localhost:8800
+```
+
+Then start your application through the agent matching your stack (add `--mode block` or
+`IAST_MODE=block` whenever you want confirmed exploits blocked with HTTP `403`):
+
+### 🐍 Python (Flask, FastAPI / Starlette, Django, Gunicorn)
+
+```sh
+# Local CLI wrapper (after `pip install -e .`)
+kova --collector http://localhost:8800 --service my-py-app -- \
+  python -m uvicorn main:app --port 8000
+
+# Or via environment variables (Docker / Kubernetes / Gunicorn)
+PYTHONPATH=/path/to/kova/iast_agent/bootstrap \
+IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-py-app IAST_MODE=report \
+gunicorn -w 4 app:app
+```
+
+See [docs/agent.md](agent.md) for all Python options, Django/WSGI notes, and CI SARIF setup.
+
+### 🟩 Node.js / TypeScript (Express, Fastify, Koa, NestJS, SSR servers)
+
+```sh
+# Local CLI launcher (zero runtime dependencies in agents/node/)
+node /path/to/kova/agents/node/bin/kova-node.js \
+  --collector http://localhost:8800 --service my-node-app -- node server.js
+
+# Or via NODE_OPTIONS (CommonJS — works with npm scripts, pm2, Docker, Kubernetes)
+NODE_OPTIONS="--require /path/to/kova/agents/node/register.cjs" \
+IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-node-app IAST_MODE=report \
+node server.js
+
+# Native ESM ("type": "module")
+NODE_OPTIONS="--import /path/to/kova/agents/node/register.mjs" \
+IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-node-app \
+node server.mjs
+```
+
+See [docs/agent-node.md](agent-node.md) for TypeScript source maps, Express/Fastify/Koa/NestJS details, and CI setup.
+
+### ☕ Java / JVM (Spring Boot / MVC, WebFlux, Jakarta/Javax Servlet)
+
+Build the single shaded agent JAR once:
+
+```sh
+mvn -B -f /path/to/kova/agents/java/pom.xml package
+# Produces /path/to/kova/agents/java/target/kova-agent.jar
+```
+
+Then attach it to any JVM application:
+
+```sh
+# Direct -javaagent
+IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-java-app IAST_MODE=report \
+java -javaagent:/path/to/kova/agents/java/target/kova-agent.jar -jar app.jar
+
+# Or zero-touch via JAVA_TOOL_OPTIONS (Docker / Kubernetes / systemd)
+JAVA_TOOL_OPTIONS="-javaagent:/opt/kova/kova-agent.jar" \
+IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-java-app IAST_MODE=block \
+java -jar app.jar
+```
+
+See [docs/agent-java.md](agent-java.md) for Maven/Gradle integration, Spring Boot/WebFlux notes, and CI setup.
+
+> **Scope note:** Kova instruments backend services and **server-side SSR / BFF layers** (including
+> Express, Fastify, Spring Boot, Django, FastAPI, and Next.js/Nuxt server routes). Client-side
+> browser SPA / DOM code is out of scope, and native serverless (AWS Lambda / Cloud Functions) is
+> planned in Phase 4.
 
 ---
 
@@ -87,7 +169,45 @@ curl -G 'http://localhost:8000/echo' --data-urlencode 'msg=hi; id'        # atta
 
 The Django ASGI demo runs the same way with `python -m uvicorn tests.fixtures.django_app:application`.
 
-### 4️⃣ Block attacks in RASP mode
+### 4️⃣ Try the Node.js and Java demos too
+
+With `kova-server` running on `http://localhost:8800`, you can send multi-language traffic into the
+exact same dashboard:
+
+**Node.js (Express & Fastify):**
+
+```sh
+cd agents/node
+npm install   # devDependencies only (Express/Fastify for the demos)
+
+node bin/kova-node.js --collector http://localhost:8800 --service express-demo -- \
+  node examples/express-demo.js \
+  "GET /file?name=hello.txt" "GET /file?name=../secret.txt" \
+  "GET /ping?host=localhost;id" "GET /redirect?next=https://evil.example/"
+
+# Re-run in RASP block mode (attacks get HTTP 403)
+node bin/kova-node.js --mode block --collector http://localhost:8800 --service express-demo -- \
+  node examples/express-demo.js "GET /file?name=../secret.txt" "GET /ping?host=localhost;id"
+```
+
+**Java (Spring Boot 3):**
+
+```sh
+mvn -B -f agents/java/pom.xml package
+mvn -B -f agents/java/examples/spring-boot-demo/pom.xml package -DskipTests
+
+IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=spring-demo IAST_MODE=report \
+java -javaagent:agents/java/target/kova-agent.jar \
+  -jar agents/java/examples/spring-boot-demo/target/spring-boot-demo.jar \
+  "GET /users/42" "GET /users/safe?name=%27%20OR%20%271%27=%271" \
+  "GET /users?name=%27%20OR%20%271%27=%271" "GET /file?name=../../etc/passwd" \
+  "GET /ping?host=localhost;id" "GET /spel?expr=T(java.lang.Runtime).getRuntime()"
+
+# Or run the full automated Spring Boot report + block + SARIF E2E script:
+python3 agents/java/examples/spring-boot-demo/verify-e2e.py
+```
+
+### 5️⃣ Block attacks in RASP mode (Python)
 
 Add `--mode block` and repeat: benign requests still get `200`, while exploit payloads receive `403`
 and appear as **Blocked** in the dashboard:
@@ -97,7 +217,7 @@ kova --mode block --collector http://localhost:8800 --service rules-demo -- pyth
   'GET /file?name=hello.txt' 'GET /file?name=../secret.txt'
 ```
 
-### 5️⃣ What to verify in the dashboard
+### 6️⃣ What to verify in the dashboard
 
 - **Applications**: one card per demo app with severity breakdown and attack outcome counts.
 - **Vulnerabilities**: one folded row per flaw (benign + attack requests merge into one vulnerability
@@ -124,15 +244,26 @@ Every push and pull request runs the full suite automatically in GitHub Actions
 ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)):
 
 - **Stdlib-only agent**: Python 3.9 & 3.13 with `--no-deps` (proving zero third-party agent dependencies).
-- **Python matrix**: Python 3.9, 3.11, 3.12, and 3.13 with Flask, Django, FastAPI, MongoDB, LDAP, XML, YAML, and HTTP clients.
+- **Python matrix**: Python 3.9, 3.11, 3.12, and 3.13 with Flask, Django, FastAPI, MongoDB, LDAP, XML, YAML, HTTP clients, and the shared `spec/vectors/` conformance suite.
 - **SQL drivers (zero skips)**: throwaway PostgreSQL and MariaDB servers exercising all 7 supported drivers (`psycopg`, `psycopg2`, `asyncpg`, `PyMySQL`, `mysqlclient`, `mysql-connector-python`, `aiomysql`).
+- **Node.js agent (Node 20 & 22)**: core unit tests, framework integrations (Express, Fastify, Koa, `node:http`), shared conformance vectors (`104/104`), and `kova-node` E2E tests in report and block mode (`125` tests).
+- **Java agent (JDK 17 & 21)**: shaded `kova-agent.jar` build, JUnit + Jetty Servlet + shared conformance vectors (`117` tests), plus live Spring Boot 3 `-javaagent` E2E (`verify-e2e.py`) verifying report mode, SARIF 2.1.0, collector route discovery/hits, and RASP `403` blocking.
 - **Dashboard build**: Node 22 `npm ci && npm run build` verifying the Vue 3 bundle.
-- **Docs & SARIF smoke check**: verifies all Markdown links/anchors and SARIF 2.1.0 CLI output.
+- **Docs & SARIF smoke check**: verifies all Markdown links/anchors across `README.md`, governance files, and `docs/*.md`, plus SARIF 2.1.0 CLI output.
 
-Run all tests locally from the repository root:
+Run each stack's test suite locally from the repository root:
 
 ```sh
+# Python agent, collector & conformance suite
 python -m unittest discover -s tests -t .
+
+# Node.js agent, conformance suite & Express/Fastify E2E
+(cd agents/node && npm install && npm test)
+
+# Java agent, conformance suite & live Spring Boot 3 -javaagent E2E
+mvn -B -f agents/java/pom.xml package
+mvn -B -f agents/java/examples/spring-boot-demo/pom.xml package -DskipTests
+python3 agents/java/examples/spring-boot-demo/verify-e2e.py
 ```
 
 Run a single test file or individual test case:

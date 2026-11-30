@@ -237,4 +237,11 @@ The Node.js agent passes **100%** of applicable cross-language conformance vecto
   like Express, `pg`, or `lodash`) are hooked via `Module._load`. Pure-ESM built-ins (`node:fs`,
   `node:child_process`, `node:http`, `node:crypto`, `node:vm`, global `fetch`) are hooked directly on
   the runtime exports.
-- **Stored & DOM XSS**: Out of scope for a single-request server-side agent.
+- **Scope (backend & SSR server layer only)**: Kova covers backend APIs and the **server-side**
+  rendering layer of SSR/BFF frameworks running on Node.js (e.g. Next.js, Nuxt, Remix, SvelteKit
+  via `node:http` hooks). Client-side browser SPA/DOM code (DOM XSS, `innerHTML`, `localStorage`) and
+  stored XSS across databases are out of scope.
+- **Serverless / AWS Lambda**: native Lambda event adapters (API Gateway v1/v2, ALB, Function URLs),
+  Lambda Layers, and freeze-safe synchronous telemetry flushing are planned in Phase 4 (`#27`–`#30`).
+  Today, Lambda handlers only trigger Kova when wrapped with an HTTP adapter such as `serverless-http`
+  or AWS Lambda Web Adapter, without guaranteed flush before container freeze.
