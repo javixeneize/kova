@@ -31,13 +31,32 @@ var DefaultRewrites = map[string]string{
 	"net/http.Handle":            "HookHandle",
 	"net/http.Redirect":          "HookHTTPRedirect",
 	"net/http.SetCookie":         "HookHTTPSetCookie",
+	"net/http.ServeFile":         "HookHTTPServeFile",
+	"net/http.Get":               "HookHTTPGet",
+	"net/http.Head":              "HookHTTPHead",
+	"net/http.Post":              "HookHTTPPost",
+	"net/http.PostForm":          "HookHTTPPostForm",
+	"database/sql.Open":          "HookSQLOpen",
 	"os.Open":                    "HookOpen",
 	"os.ReadFile":                "HookReadFile",
 	"os.OpenFile":                "HookOpenFile",
 	"os.WriteFile":               "HookWriteFile",
 	"os.Remove":                  "HookRemove",
+	"os.RemoveAll":               "HookRemoveAll",
+	"os.DirFS":                   "HookDirFS",
 	"os/exec.Command":            "HookExecCommand",
 	"os/exec.CommandContext":     "HookExecCommandContext",
+	"text/template.ParseFiles":   "HookTextTemplateParseFiles",
+	"html/template.ParseFiles":   "HookHTMLTemplateParseFiles",
+	"crypto/md5.Sum":             "HookMD5Sum",
+	"crypto/md5.New":             "HookMD5New",
+	"crypto/sha1.Sum":            "HookSHA1Sum",
+	"crypto/sha1.New":            "HookSHA1New",
+	"encoding/gob.NewDecoder":    "HookGobNewDecoder",
+	"regexp.Compile":             "HookRegexpCompile",
+	"regexp.CompilePOSIX":        "HookRegexpCompilePOSIX",
+	"regexp.MustCompile":         "HookRegexpMustCompile",
+	"regexp.MustCompilePOSIX":    "HookRegexpMustCompilePOSIX",
 }
 
 // DefaultArgWrappers maps "<importPath>.<funcName>" to an argument wrapper hook in package kova.
@@ -483,6 +502,31 @@ func (w *scopeRewriter) walkExpr(e ast.Expr) {
 						}
 						w.changed = true
 						return
+					}
+				}
+			} else if recvCall, ok := sel.X.(*ast.CallExpr); ok && sel.Sel != nil && sel.Sel.Name == "Parse" && len(ex.Args) == 1 {
+				// Rewrite `text/template.New(...).Parse(src)` and `html/template.New(...).Parse(src)`
+				// to `_kova.HookTextTemplateParse(template.New(...), src)` / `_kova.HookHTMLTemplateParse(...)`.
+				if innerSel, ok := recvCall.Fun.(*ast.SelectorExpr); ok {
+					if xID, ok := innerSel.X.(*ast.Ident); ok && innerSel.Sel != nil && innerSel.Sel.Name == "New" {
+						if impPath, imported := w.importedAliases[xID.Name]; imported && !w.isShadowed(xID.Name) {
+							var hookFn string
+							if impPath == "text/template" {
+								hookFn = "HookTextTemplateParse"
+							} else if impPath == "html/template" {
+								hookFn = "HookHTMLTemplateParse"
+							}
+							if hookFn != "" {
+								w.walkExpr(recvCall)
+								ex.Fun = &ast.SelectorExpr{
+									X:   &ast.Ident{NamePos: sel.Sel.NamePos, Name: w.kovaAlias},
+									Sel: &ast.Ident{NamePos: sel.Sel.NamePos, Name: hookFn},
+								}
+								ex.Args = []ast.Expr{recvCall, ex.Args[0]}
+								w.changed = true
+								return
+							}
+						}
 					}
 				}
 			}
