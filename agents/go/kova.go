@@ -55,6 +55,7 @@ func StartWithConfig(cfg Config) Config {
 	}
 	if started.CompareAndSwap(false, true) {
 		OnRequestEnd(onRequestEnded)
+		installDefaultSSRFTransport()
 	}
 	return norm
 }
