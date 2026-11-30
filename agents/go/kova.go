@@ -256,10 +256,11 @@ func Guarded(analyze func(rc *RequestContext) *Finding) (*Finding, error) {
 	return finding, nil
 }
 
-// Reset clears runtime state (reporter, coverage, sender, config) for unit tests.
+// Reset clears runtime state (reporter, coverage, sender, routes, config) for unit tests.
 func Reset() {
 	resetReporter()
 	resetCoverage()
+	resetDefaultMuxRoutes()
 	defaultSender.Reset()
 	clearEndListenersForTests()
 	started.Store(false)

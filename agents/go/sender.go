@@ -199,7 +199,8 @@ func (s *Sender) Send(f *Finding) {
 	s.mu.Unlock()
 }
 
-// SendRoutes reports discovered endpoints to POST /api/routes asynchronously.
+// SendRoutes reports discovered endpoints to POST /api/routes asynchronously (chunked to stay
+// safely below collector batch limits).
 func (s *Sender) SendRoutes(service, framework string, routes []RouteEntry) {
 	if len(routes) == 0 {
 		return
@@ -213,22 +214,32 @@ func (s *Sender) SendRoutes(service, framework string, routes []RouteEntry) {
 		return
 	}
 
-	payload := map[string]any{
-		"service":       service,
-		"framework":     framework,
-		"language":      Language,
-		"agent_version": AgentVersion,
-		"runtime":       RuntimeVersion(nil),
-		"routes":        routes,
-	}
-
-	s.routeWG.Add(1)
-	go func() {
-		defer s.routeWG.Done()
-		if _, err := s.PostJSON(target+"/api/routes", payload, tok, timeout); err != nil {
-			logDebug("could not send %d route(s) to %s: %v", len(routes), target, err)
+	const maxRoutesChunk = 500
+	for start := 0; start < len(routes); start += maxRoutesChunk {
+		end := start + maxRoutesChunk
+		if end > len(routes) {
+			end = len(routes)
 		}
-	}()
+		chunk := make([]RouteEntry, end-start)
+		copy(chunk, routes[start:end])
+
+		payload := map[string]any{
+			"service":       service,
+			"framework":     framework,
+			"language":      Language,
+			"agent_version": AgentVersion,
+			"runtime":       RuntimeVersion(nil),
+			"routes":        chunk,
+		}
+
+		s.routeWG.Add(1)
+		go func(p map[string]any, n int) {
+			defer s.routeWG.Done()
+			if _, err := s.PostJSON(target+"/api/routes", p, tok, timeout); err != nil {
+				logDebug("could not send %d route(s) to %s: %v", n, target, err)
+			}
+		}(payload, len(chunk))
+	}
 }
 
 // WaitForRoutes waits up to timeout for in-flight route discovery POSTs to complete.
