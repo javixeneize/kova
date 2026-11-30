@@ -48,12 +48,27 @@ public final class TelemetrySender {
     private static final Object IDLE_LOCK = new Object();
     private static final Set<Future<?>> ROUTE_FUTURES = ConcurrentHashMap.newKeySet();
     private static final AtomicBoolean WORKER_STARTED = new AtomicBoolean(false);
+    private static final Object POOL_LOCK = new Object();
+    private static volatile Thread workerThread = null;
+    private static volatile ExecutorService routePool = null;
 
-    private static final ExecutorService ROUTE_POOL = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "kova-routes");
-        t.setDaemon(true);
-        return t;
-    });
+    private static ExecutorService routePool() {
+        ExecutorService pool = routePool;
+        if (pool == null || pool.isShutdown()) {
+            synchronized (POOL_LOCK) {
+                pool = routePool;
+                if (pool == null || pool.isShutdown()) {
+                    pool = Executors.newCachedThreadPool(r -> {
+                        Thread t = new Thread(r, "kova-routes");
+                        t.setDaemon(true);
+                        return t;
+                    });
+                    routePool = pool;
+                }
+            }
+        }
+        return pool;
+    }
 
     private TelemetrySender() {}
 
@@ -96,6 +111,7 @@ public final class TelemetrySender {
         if (WORKER_STARTED.compareAndSet(false, true)) {
             Thread worker = new Thread(TelemetrySender::drainLoop, "kova-sender");
             worker.setDaemon(true);
+            workerThread = worker;
             worker.start();
         }
     }
@@ -111,30 +127,34 @@ public final class TelemetrySender {
     }
 
     private static void drainLoop() {
-        while (true) {
-            try {
-                Map<String, Object> first = QUEUE.take();
-                List<Map<String, Object>> batch = new ArrayList<>(MAX_BATCH);
-                batch.add(first);
-                QUEUE.drainTo(batch, MAX_BATCH - 1);
+        try {
+            while (!Thread.currentThread().isInterrupted()) {
                 try {
-                    String target = baseUrl;
-                    if (target != null) {
-                        try {
-                            postJson(target + "/api/findings", batch, token, requestTimeoutMs);
-                        } catch (Exception err) {
-                            Log.debug("could not send " + batch.size() + " finding(s)", err);
+                    Map<String, Object> first = QUEUE.take();
+                    List<Map<String, Object>> batch = new ArrayList<>(MAX_BATCH);
+                    batch.add(first);
+                    QUEUE.drainTo(batch, MAX_BATCH - 1);
+                    try {
+                        String target = baseUrl;
+                        if (target != null) {
+                            try {
+                                postJson(target + "/api/findings", batch, token, requestTimeoutMs);
+                            } catch (Exception err) {
+                                Log.debug("could not send " + batch.size() + " finding(s)", err);
+                            }
                         }
+                    } finally {
+                        completePending(batch.size());
                     }
-                } finally {
-                    completePending(batch.size());
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (Throwable err) {
+                    Log.debug("sender worker error", err);
                 }
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-                return;
-            } catch (Throwable err) {
-                Log.debug("sender worker error", err);
             }
+        } finally {
+            WORKER_STARTED.set(false);
         }
     }
 
@@ -160,7 +180,7 @@ public final class TelemetrySender {
         final String secret = token;
         final int timeout = requestTimeoutMs;
 
-        Future<?> fut = ROUTE_POOL.submit(() -> {
+        Future<?> fut = routePool().submit(() -> {
             try {
                 postJson(url, payload, secret, timeout);
             } catch (Exception err) {
@@ -302,6 +322,35 @@ public final class TelemetrySender {
         long rem = deadline - System.currentTimeMillis();
         if (rem > 0) {
             waitForRoutes(rem);
+        }
+    }
+
+    public static void prepareForCheckpoint() {
+        Thread worker = workerThread;
+        if (worker != null) {
+            worker.interrupt();
+            try {
+                worker.join(250);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            workerThread = null;
+        }
+        WORKER_STARTED.set(false);
+        synchronized (POOL_LOCK) {
+            if (routePool != null) {
+                routePool.shutdownNow();
+                routePool = null;
+            }
+        }
+        ROUTE_FUTURES.clear();
+    }
+
+    public static void afterRestore() {
+        WORKER_STARTED.set(false);
+        ROUTE_FUTURES.clear();
+        if (baseUrl != null) {
+            ensureWorker();
         }
     }
 

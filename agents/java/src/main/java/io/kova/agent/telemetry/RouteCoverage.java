@@ -149,6 +149,26 @@ public final class RouteCoverage {
         }
     }
 
+    public static void prepareForCheckpoint() {
+        synchronized (LOCK) {
+            if (task != null) {
+                task.cancel(false);
+                task = null;
+            }
+            if (scheduler != null) {
+                scheduler.shutdownNow();
+                scheduler = null;
+            }
+        }
+    }
+
+    public static void afterRestore() {
+        synchronized (LOCK) {
+            task = null;
+            scheduler = null;
+        }
+    }
+
     public static void reset() {
         synchronized (LOCK) {
             counts.clear();

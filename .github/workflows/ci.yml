@@ -178,6 +178,8 @@ jobs:
         run: mvn -B package -DskipTests
       - name: Run Spring Boot 3 -javaagent E2E (report, SARIF, collector & RASP block)
         run: python3 agents/java/examples/spring-boot-demo/verify-e2e.py
+      - name: Run Java AWS Lambda RequestHandler -javaagent E2E
+        run: python3 agents/java/verify-lambda-e2e.py
 
   # 7. Docs link/anchor integrity and CLI SARIF 2.1.0 smoke test.
   docs-and-sarif:
