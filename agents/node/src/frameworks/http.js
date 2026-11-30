@@ -266,7 +266,7 @@ function patchServerClass(ServerCtor) {
   const origEmit = ServerCtor.prototype.emit;
 
   function kovaServerEmit(event, req, res) {
-    if (event !== 'request' || !req || !res || !agent.config().enabled) {
+    if (event !== 'request' || !req || !res || !agent.config().enabled || this._kovaIgnore) {
       return origEmit.apply(this, arguments);
     }
     if (req._kovaContext) {

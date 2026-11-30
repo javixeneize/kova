@@ -33,6 +33,7 @@ public final class RouteCoverage {
 
     private static volatile Supplier<String> serviceSupplier = () -> "java-app";
     private static volatile BooleanSupplier collectorEnabled = () -> false;
+    private static volatile BooleanSupplier flushOnRequest = () -> false;
 
     private static ScheduledExecutorService scheduler;
     private static ScheduledFuture<?> task;
@@ -40,11 +41,20 @@ public final class RouteCoverage {
     private RouteCoverage() {}
 
     public static void configure(Supplier<String> getService, BooleanSupplier hasCollector) {
+        configure(getService, hasCollector, null);
+    }
+
+    public static void configure(Supplier<String> getService, BooleanSupplier hasCollector,
+                                 BooleanSupplier isFlushOnRequest) {
         if (getService != null) serviceSupplier = getService;
         if (hasCollector != null) collectorEnabled = hasCollector;
+        if (isFlushOnRequest != null) flushOnRequest = isFlushOnRequest;
     }
 
     private static void ensureSchedulerLocked() {
+        if (flushOnRequest.getAsBoolean()) {
+            return;
+        }
         if (scheduler == null) {
             scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "kova-coverage");
@@ -118,11 +128,21 @@ public final class RouteCoverage {
     }
 
     public static void report() {
+        report(5000L);
+    }
+
+    public static void report(long timeoutMs) {
         List<Map<String, Object>> hits = take();
         if (hits.isEmpty()) return;
+        long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMs);
         try {
-            TelemetrySender.waitForRoutes(5000);
-            TelemetrySender.postHits(serviceSupplier.get(), hits);
+            TelemetrySender.waitForRoutes(Math.max(0L, deadline - System.currentTimeMillis()));
+            long rem = deadline - System.currentTimeMillis();
+            if (rem <= 0) {
+                putBack(hits);
+                return;
+            }
+            TelemetrySender.postHits(serviceSupplier.get(), hits, (int) Math.min(Integer.MAX_VALUE, rem));
         } catch (Exception err) {
             putBack(hits);
             Log.debug("could not send request counts of " + hits.size() + " route(s)", err);

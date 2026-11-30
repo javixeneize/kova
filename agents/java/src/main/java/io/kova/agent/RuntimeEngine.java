@@ -32,7 +32,14 @@ public final class RuntimeEngine {
     public static void setConfig(Config cfg) {
         currentConfig = cfg == null ? Config.fromEnv() : cfg;
         Log.setDebug(currentConfig.debug);
-        TelemetrySender.configure(currentConfig.collector, currentConfig.token);
+        int senderTimeout = currentConfig.flushOnRequest
+                ? Math.min(5000, currentConfig.flushTimeoutMs)
+                : 5000;
+        TelemetrySender.configure(currentConfig.collector, currentConfig.token, senderTimeout);
+        RouteCoverage.configure(
+                RuntimeEngine::serviceName,
+                () -> !currentConfig.collector.isEmpty(),
+                () -> currentConfig.flushOnRequest);
     }
 
     public static boolean isInstalled() {
@@ -52,6 +59,40 @@ public final class RuntimeEngine {
         return "java-app";
     }
 
+    /**
+     * Deterministically drains queued findings, route discovery, and route hits within a strict
+     * fail-open budget so FaaS / AWS Lambda runtimes do not freeze before telemetry leaves the JVM.
+     */
+    public static void flush() {
+        Config cfg = currentConfig;
+        flush(cfg != null ? cfg.flushTimeoutMs : Config.DEFAULT_FLUSH_TIMEOUT_MS);
+    }
+
+    public static void flush(long timeoutMs) {
+        Config cfg = currentConfig;
+        if (cfg == null || cfg.collector.isEmpty()) {
+            return;
+        }
+        long budget = Math.max(50L, timeoutMs);
+        long deadline = System.currentTimeMillis() + budget;
+        try {
+            long rem = deadline - System.currentTimeMillis();
+            if (rem > 0) {
+                TelemetrySender.waitForRoutes(rem);
+            }
+            rem = deadline - System.currentTimeMillis();
+            if (rem > 0) {
+                TelemetrySender.flush(rem);
+            }
+            rem = deadline - System.currentTimeMillis();
+            if (rem > 0) {
+                RouteCoverage.report(rem);
+            }
+        } catch (Throwable err) {
+            Log.debug("flush failed", err);
+        }
+    }
+
     public static boolean install(Config cfg) {
         setConfig(cfg);
         if (!currentConfig.enabled) {
@@ -60,8 +101,13 @@ public final class RuntimeEngine {
         if (!INSTALLED.compareAndSet(false, true)) {
             return true;
         }
-        RouteCoverage.configure(RuntimeEngine::serviceName, () -> !currentConfig.collector.isEmpty());
-        ContextHolder.onRequestEnd(RouteCoverage::record);
+        ContextHolder.onRequestEnd(ctx -> {
+            RouteCoverage.record(ctx);
+            Config active = currentConfig;
+            if (active != null && !active.collector.isEmpty() && active.flushOnRequest) {
+                flush(active.flushTimeoutMs);
+            }
+        });
 
         if (SHUTDOWN_REGISTERED.compareAndSet(false, true)) {
             Runtime.getRuntime().addShutdownHook(new Thread(RuntimeEngine::shutdown, "kova-shutdown"));
@@ -71,8 +117,7 @@ public final class RuntimeEngine {
 
     public static void shutdown() {
         try {
-            RouteCoverage.report();
-            TelemetrySender.flush(3000);
+            flush(3000);
             Config cfg = currentConfig;
             if (cfg != null && !cfg.sarif.isEmpty() && !"/dev/null".equals(cfg.output)) {
                 List<Map<String, Object>> loaded = SarifWriter.load(cfg.output);

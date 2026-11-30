@@ -22,10 +22,14 @@ from .context import guard
 
 _BATCH = 50
 _MAX_RESPONSE_BYTES = 65536
+_DEFAULT_TIMEOUT = 5.0
 _lock = threading.Lock()
+_idle_cond = threading.Condition(_lock)
+_pending_findings = 0
 _queue: "queue.Queue[dict]" = queue.Queue(maxsize=1000)
 _url: Optional[str] = None
 _token = ""
+_request_timeout = _DEFAULT_TIMEOUT
 _thread: Optional[threading.Thread] = None
 _pid = 0
 _atexit_registered = False
@@ -71,8 +75,14 @@ def routes_endpoint(collector: str) -> str:
     return _validate_url(collector).rstrip("/") + "/api/routes"
 
 
-def configure(collector: str, token: str = "") -> None:
-    global _url, _token, _atexit_registered
+def _effective_timeout(timeout: Optional[float] = None) -> float:
+    base = _request_timeout if timeout is None else float(timeout)
+    return max(0.05, min(_DEFAULT_TIMEOUT, base))
+
+
+def configure(collector: str, token: str = "", request_timeout: Optional[float] = None) -> None:
+    global _url, _token, _request_timeout, _atexit_registered, _hits_unsupported
+    _hits_unsupported = False
     if collector:
         try:
             _url = endpoint(collector)
@@ -82,17 +92,19 @@ def configure(collector: str, token: str = "") -> None:
     else:
         _url = None
     _token = (token or "").strip()
+    _request_timeout = _DEFAULT_TIMEOUT if request_timeout is None else max(0.05, min(_DEFAULT_TIMEOUT, float(request_timeout)))
     if _url and not _atexit_registered:
         atexit.register(flush)
         _atexit_registered = True
 
 
-def send_routes(service: str, framework: str, routes: List[dict]) -> None:
+def send_routes(service: str, framework: str, routes: List[dict], timeout: Optional[float] = None) -> None:
     """Report the app's exposed HTTP routes in a daemon thread without blocking startup."""
     if not _url or not routes or sys.is_finalizing():
         return
     target = _url[: -len("/api/findings")] + "/api/routes" if _url.endswith("/api/findings") else _url
     payload = {"service": service, "framework": framework, **identity.fields(), "routes": routes}
+    req_timeout = _effective_timeout(timeout)
 
     def _deliver() -> None:
         try:
@@ -102,7 +114,7 @@ def send_routes(service: str, framework: str, routes: List[dict]) -> None:
             data = json.dumps(payload, default=str).encode("utf-8")
             req = urllib.request.Request(target, data=data, headers=headers, method="POST")
             with guard():
-                with _make_opener().open(req, timeout=5) as resp:
+                with _make_opener().open(req, timeout=req_timeout) as resp:
                     resp.read(_MAX_RESPONSE_BYTES)
         except Exception:
             log.exception("could not send %d route(s) to %s", len(routes), target)
@@ -117,16 +129,19 @@ def send_routes(service: str, framework: str, routes: List[dict]) -> None:
 def wait_for_routes(timeout: float = 5.0) -> None:
     """Let route reports still on their way land first: the collector drops counts for routes it
     has not heard of, which happens when a short-lived process exits right after its requests."""
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + max(0.0, timeout)
     with _lock:
-        pending = list(_route_threads)
+        pending = [t for t in _route_threads if t.is_alive()]
     for thread in pending:
-        thread.join(max(0.0, deadline - time.monotonic()))
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            break
+        thread.join(rem)
 
 
-def post_hits(service: str, hits: List[dict]) -> None:
-    """POST how many requests each route served to the collector. Runs on the coverage thread,
-    never on a request. A collector too old to count requests (404) is not asked again."""
+def post_hits(service: str, hits: List[dict], timeout: Optional[float] = None) -> None:
+    """POST how many requests each route served to the collector. A collector too old to count
+    requests (404) is not asked again."""
     global _hits_unsupported
     if not _url or not hits or _hits_unsupported:
         return
@@ -138,7 +153,7 @@ def post_hits(service: str, hits: List[dict]) -> None:
     req = urllib.request.Request(target, data=data, headers=headers, method="POST")
     try:
         with guard():
-            with _make_opener().open(req, timeout=5) as resp:
+            with _make_opener().open(req, timeout=_effective_timeout(timeout)) as resp:
                 resp.read(_MAX_RESPONSE_BYTES)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
@@ -148,28 +163,34 @@ def post_hits(service: str, hits: List[dict]) -> None:
 
 
 def send(finding: dict) -> None:
+    global _pending_findings
     if not _url:
         return
     q = _ensure_worker()
-    try:
-        q.put_nowait(finding)
-    except queue.Full:
-        log.exception("too many findings waiting for the collector; one was dropped")
+    with _idle_cond:
+        try:
+            q.put_nowait(finding)
+            _pending_findings += 1
+        except queue.Full:
+            log.exception("too many findings waiting for the collector; one was dropped")
 
 
 def flush(timeout: float = 3.0) -> None:
-    """Give the queue and route threads a moment to empty before the process exits."""
-    deadline = time.monotonic() + timeout
-    with _lock:
-        q, thread = _queue, _thread
-    while q.unfinished_tasks and thread is not None and thread.is_alive() and time.monotonic() < deadline:
-        time.sleep(0.05)
+    """Wait up to `timeout` seconds for queued/in-flight findings and route reports to finish."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    with _idle_cond:
+        while _pending_findings > 0 and _thread is not None and _thread.is_alive():
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                break
+            _idle_cond.wait(rem)
     remaining = max(0.0, deadline - time.monotonic())
     if remaining > 0:
         wait_for_routes(remaining)
 
 
-def post(findings: List[dict], url: Optional[str] = None, token: Optional[str] = None) -> dict:
+def post(findings: List[dict], url: Optional[str] = None, token: Optional[str] = None,
+         timeout: Optional[float] = None) -> dict:
     """POST findings to the collector and return its answer."""
     target = url or _url
     if not target:
@@ -182,17 +203,18 @@ def post(findings: List[dict], url: Optional[str] = None, token: Optional[str] =
     data = json.dumps(findings, default=str).encode("utf-8")
     req = urllib.request.Request(target, data=data, headers=headers, method="POST")
     with guard():
-        with _make_opener().open(req, timeout=5) as response:
+        with _make_opener().open(req, timeout=_effective_timeout(timeout)) as response:
             return json.loads(response.read(_MAX_RESPONSE_BYTES) or b"{}")
 
 
 def _ensure_worker() -> "queue.Queue[dict]":
-    global _thread, _pid, _queue
+    global _thread, _pid, _queue, _pending_findings
     with _lock:
         pid = os.getpid()
         if _pid != pid:
             # After a fork (e.g. gunicorn workers), replace the queue so no parent items or locks carry over.
             _queue = queue.Queue(maxsize=1000)
+            _pending_findings = 0
             _thread = None
             _pid = pid
         if (_thread is None or not _thread.is_alive()) and not sys.is_finalizing():
@@ -203,6 +225,7 @@ def _ensure_worker() -> "queue.Queue[dict]":
 
 
 def _work(q: "queue.Queue[dict]") -> None:
+    global _pending_findings
     while True:
         batch = [q.get()]
         while len(batch) < _BATCH:
@@ -217,11 +240,36 @@ def _work(q: "queue.Queue[dict]") -> None:
         finally:
             for _ in batch:
                 q.task_done()
+            with _idle_cond:
+                _pending_findings = max(0, _pending_findings - len(batch))
+                if _pending_findings == 0:
+                    _idle_cond.notify_all()
+
+
+def reset() -> None:
+    """Clear sender configuration and pending state (primarily for tests)."""
+    global _url, _token, _request_timeout, _hits_unsupported, _pending_findings, _route_threads
+    with _idle_cond:
+        _url = None
+        _token = ""
+        _request_timeout = _DEFAULT_TIMEOUT
+        _hits_unsupported = False
+        _route_threads = []
+        while True:
+            try:
+                _queue.get_nowait()
+                _queue.task_done()
+            except queue.Empty:
+                break
+        _pending_findings = 0
+        _idle_cond.notify_all()
 
 
 def _after_fork_in_child() -> None:
-    global _lock, _queue, _thread, _pid, _route_threads
+    global _lock, _idle_cond, _pending_findings, _queue, _thread, _pid, _route_threads
     _lock = threading.Lock()
+    _idle_cond = threading.Condition(_lock)
+    _pending_findings = 0
     _queue = queue.Queue(maxsize=1000)
     _thread = None
     _pid = os.getpid()

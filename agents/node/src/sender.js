@@ -15,12 +15,19 @@ const FLUSH_INTERVAL_MS = 150;
 
 let baseUrl = null;
 let token = '';
+let requestTimeoutMs = REQUEST_TIMEOUT_MS;
 let queue = [];
 let flushTimer = null;
 let inFlight = new Set();
 let routePromises = new Set();
 let hitsUnsupported = false;
 let exitHooked = false;
+
+function effectiveTimeout(timeoutMs) {
+  const raw = timeoutMs !== null && timeoutMs !== undefined ? Number(timeoutMs) : requestTimeoutMs;
+  if (!Number.isFinite(raw)) return requestTimeoutMs;
+  return Math.max(50, Math.min(REQUEST_TIMEOUT_MS, Math.floor(raw)));
+}
 
 function validateCollectorUrl(raw) {
   const cleaned = String(raw || '').trim();
@@ -53,12 +60,13 @@ function hitsEndpoint(collector) {
  * Runs inside `guard()` so agent telemetry never triggers SSRF hooks.
  * Never follows redirects (prevents Bearer token leakage across origins).
  */
-function postJson(targetUrl, payload, overrideToken = null) {
+function postJson(targetUrl, payload, overrideToken = null, timeoutMs = null) {
   const validated = validateCollectorUrl(targetUrl);
   const parsed = new URL(validated);
   const transport = parsed.protocol === 'https:' ? https : http;
   const secret = String(overrideToken !== null ? overrideToken : token).trim();
   const body = Buffer.from(JSON.stringify(payload), 'utf8');
+  const reqTimeout = effectiveTimeout(timeoutMs);
 
   const headers = {
     'Content-Type': 'application/json',
@@ -70,6 +78,18 @@ function postJson(targetUrl, payload, overrideToken = null) {
 
   return new Promise((resolve, reject) => {
     guard(() => {
+      let settled = false;
+      let deadlineTimer = null;
+      const done = (fn, arg) => {
+        if (settled) return;
+        settled = true;
+        if (deadlineTimer) {
+          clearTimeout(deadlineTimer);
+          deadlineTimer = null;
+        }
+        fn(arg);
+      };
+
       const req = transport.request(
         {
           protocol: parsed.protocol,
@@ -78,7 +98,7 @@ function postJson(targetUrl, payload, overrideToken = null) {
           path: parsed.pathname + parsed.search,
           method: 'POST',
           headers,
-          timeout: REQUEST_TIMEOUT_MS,
+          timeout: reqTimeout,
         },
         (res) => {
           const code = res.statusCode || 0;
@@ -96,29 +116,37 @@ function postJson(targetUrl, payload, overrideToken = null) {
             if (code >= 300 && code < 400) {
               const err = new Error(`unexpected redirect (${code})`);
               err.statusCode = code;
-              reject(err);
+              done(reject, err);
               return;
             }
             if (code >= 400) {
               const err = new Error(`collector returned HTTP ${code}`);
               err.statusCode = code;
               err.body = text;
-              reject(err);
+              done(reject, err);
               return;
             }
             try {
-              resolve(text ? JSON.parse(text) : {});
+              done(resolve, text ? JSON.parse(text) : {});
             } catch (_) {
-              resolve({});
+              done(resolve, {});
             }
           });
+          res.on('error', (err) => done(reject, err));
         }
       );
+
+      deadlineTimer = setTimeout(() => {
+        req.destroy(new Error('collector request timed out'));
+      }, reqTimeout);
+      if (typeof deadlineTimer.unref === 'function') {
+        deadlineTimer.unref();
+      }
 
       req.on('timeout', () => {
         req.destroy(new Error('collector request timed out'));
       });
-      req.on('error', reject);
+      req.on('error', (err) => done(reject, err));
       req.end(body);
     });
   });
@@ -142,21 +170,21 @@ function scheduleDrain() {
   }
 }
 
-function drainBatch() {
+function drainBatch(timeoutMs = null) {
   if (!baseUrl || queue.length === 0) return null;
   const batch = queue.splice(0, MAX_BATCH);
   const url = `${baseUrl}/api/findings`;
-  const p = postJson(url, batch).catch((err) => {
+  const p = postJson(url, batch, null, timeoutMs).catch((err) => {
     log.debug(`could not send ${batch.length} finding(s) to ${url}`, err);
   });
   trackPromise(p);
-  if (queue.length > 0) {
+  if (queue.length > 0 && timeoutMs === null) {
     scheduleDrain();
   }
   return p;
 }
 
-function configure(collector, authToken = '') {
+function configure(collector, authToken = '', opts = {}) {
   hitsUnsupported = false;
   if (collector) {
     try {
@@ -169,6 +197,8 @@ function configure(collector, authToken = '') {
     baseUrl = null;
   }
   token = String(authToken || '').trim();
+  const configuredTimeout = opts && opts.requestTimeoutMs !== undefined ? opts.requestTimeoutMs : REQUEST_TIMEOUT_MS;
+  requestTimeoutMs = Math.max(50, Math.min(REQUEST_TIMEOUT_MS, Number(configuredTimeout) || REQUEST_TIMEOUT_MS));
 
   if (baseUrl && !exitHooked) {
     exitHooked = true;
@@ -194,7 +224,7 @@ function send(finding) {
   }
 }
 
-function sendRoutes(service, framework, routes) {
+function sendRoutes(service, framework, routes, timeoutMs = null) {
   if (!baseUrl || !Array.isArray(routes) || routes.length === 0) return null;
   const url = `${baseUrl}/api/routes`;
   const payload = {
@@ -203,7 +233,7 @@ function sendRoutes(service, framework, routes) {
     ...identity.fields(),
     routes,
   };
-  const p = postJson(url, payload).catch((err) => {
+  const p = postJson(url, payload, null, timeoutMs).catch((err) => {
     log.debug(`could not send ${routes.length} route(s) to ${url}`, err);
   });
   trackPromise(p, routePromises);
@@ -212,14 +242,21 @@ function sendRoutes(service, framework, routes) {
 
 async function waitForRoutes(timeoutMs = 5000) {
   if (routePromises.size === 0) return;
+  const budget = Math.max(0, Number(timeoutMs) || 0);
+  if (budget === 0) return;
+  let t = null;
   const timer = new Promise((resolve) => {
-    const t = setTimeout(resolve, timeoutMs);
+    t = setTimeout(resolve, budget);
     if (typeof t.unref === 'function') t.unref();
   });
-  await Promise.race([Promise.allSettled([...routePromises]), timer]);
+  try {
+    await Promise.race([Promise.allSettled([...routePromises]), timer]);
+  } finally {
+    if (t) clearTimeout(t);
+  }
 }
 
-async function postHits(service, hits) {
+async function postHits(service, hits, timeoutMs = null) {
   if (!baseUrl || !Array.isArray(hits) || hits.length === 0 || hitsUnsupported) {
     return null;
   }
@@ -230,7 +267,7 @@ async function postHits(service, hits) {
     hits,
   };
   try {
-    const p = postJson(url, payload);
+    const p = postJson(url, payload, null, timeoutMs);
     trackPromise(p);
     return await p;
   } catch (err) {
@@ -247,15 +284,26 @@ async function flush(timeoutMs = 3000) {
     clearTimeout(flushTimer);
     flushTimer = null;
   }
+  const budget = Math.max(50, Number(timeoutMs) || 3000);
+  const deadline = Date.now() + budget;
   while (queue.length > 0 && baseUrl) {
-    drainBatch();
+    const rem = deadline - Date.now();
+    if (rem <= 0) break;
+    drainBatch(rem);
   }
   if (inFlight.size === 0 && routePromises.size === 0) return;
+  const rem = Math.max(0, deadline - Date.now());
+  if (rem === 0) return;
+  let t = null;
   const timer = new Promise((resolve) => {
-    const t = setTimeout(resolve, timeoutMs);
+    t = setTimeout(resolve, rem);
     if (typeof t.unref === 'function') t.unref();
   });
-  await Promise.race([Promise.allSettled([...inFlight, ...routePromises]), timer]);
+  try {
+    await Promise.race([Promise.allSettled([...inFlight, ...routePromises]), timer]);
+  } finally {
+    if (t) clearTimeout(t);
+  }
 }
 
 function reset() {
@@ -265,6 +313,7 @@ function reset() {
   }
   baseUrl = null;
   token = '';
+  requestTimeoutMs = REQUEST_TIMEOUT_MS;
   queue = [];
   inFlight.clear();
   routePromises.clear();

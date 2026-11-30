@@ -13,10 +13,12 @@ let timer = null;
 let exitHooked = false;
 let serviceGetter = () => 'node-app';
 let collectorEnabledGetter = () => false;
+let flushOnRequestGetter = () => false;
 
-function configure({ getService, hasCollector }) {
+function configure({ getService, hasCollector, isFlushOnRequest }) {
   if (typeof getService === 'function') serviceGetter = getService;
   if (typeof hasCollector === 'function') collectorEnabledGetter = hasCollector;
+  if (typeof isFlushOnRequest === 'function') flushOnRequestGetter = isFlushOnRequest;
 }
 
 function isMatchedRoute(ctx) {
@@ -30,7 +32,7 @@ function isMatchedRoute(ctx) {
 }
 
 function ensureTimer() {
-  if (!timer) {
+  if (!timer && !flushOnRequestGetter()) {
     timer = setInterval(() => {
       report().catch(() => {});
     }, INTERVAL_MS);
@@ -96,12 +98,19 @@ function putBack(hits) {
   }
 }
 
-async function report() {
+async function report(timeoutMs = null) {
   const hits = take();
   if (hits.length === 0) return;
+  const budget = timeoutMs !== null && timeoutMs !== undefined ? Math.max(0, Number(timeoutMs) || 0) : 5000;
+  const deadline = Date.now() + budget;
   try {
-    await sender.waitForRoutes();
-    await sender.postHits(serviceGetter(), hits);
+    await sender.waitForRoutes(Math.max(0, deadline - Date.now()));
+    const rem = deadline - Date.now();
+    if (rem <= 0) {
+      putBack(hits);
+      return;
+    }
+    await sender.postHits(serviceGetter(), hits, rem);
   } catch (err) {
     putBack(hits);
     log.debug(`could not send request counts of ${hits.length} route(s)`, err);

@@ -117,21 +117,28 @@ function onRequestEnd(callback) {
 }
 
 function finishContext(ctx, notify = true) {
-  if (!ctx || ctx._ended) return;
+  if (!ctx || ctx._ended) return null;
   ctx._ended = true;
-  if (!notify) return;
+  if (!notify) return null;
+  let pending = null;
   for (const listener of endListeners) {
     try {
-      listener(ctx);
+      const res = listener(ctx);
+      if (res && typeof res.then === 'function') {
+        if (!pending) pending = [];
+        pending.push(res.catch(() => {}));
+      }
     } catch (_) {
       // Fail open
     }
   }
+  return pending ? Promise.allSettled(pending) : null;
 }
 
 /**
  * Run `fn` synchronously or asynchronously inside a RequestContext.
- * If `fn` returns a Promise, request-end listeners run when it settles.
+ * If `fn` returns a Promise, request-end listeners run when it settles; any async flush returned
+ * by a listener is awaited before the outer Promise resolves so FaaS runtimes do not freeze early.
  */
 function runWithContext(ctx, fn, { notify = true } = {}) {
   const parent = als.getStore();
@@ -146,9 +153,21 @@ function runWithContext(ctx, fn, { notify = true } = {}) {
       throw err;
     }
     if (result && typeof result.then === 'function') {
-      return result.finally(() => {
-        if (isOuter && notify) finishContext(ctx, true);
-      });
+      return result.then(
+        (value) => {
+          const done = isOuter && notify ? finishContext(ctx, true) : null;
+          return done ? done.then(() => value) : value;
+        },
+        (err) => {
+          const done = isOuter && notify ? finishContext(ctx, true) : null;
+          if (done) {
+            return done.then(() => {
+              throw err;
+            });
+          }
+          throw err;
+        }
+      );
     }
     if (isOuter && notify) finishContext(ctx, true);
     return result;

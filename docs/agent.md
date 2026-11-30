@@ -205,6 +205,8 @@ Launcher flags populate these environment variables; when running without `kova`
 | `IAST_APP_PACKAGES` | None | Comma-separated top-level package names inside `site-packages` to treat as your own app code (useful when your app is installed as a wheel) |
 | `IAST_QUIET` | Off | Suppress per-finding lines on stderr (`1`/`true`) |
 | `IAST_DEBUG` | Off | Log internal agent errors and shadowed `sitecustomize` failures to stderr (`1`/`true`) |
+| `IAST_FLUSH_ON_REQUEST` | Auto *(on in FaaS)* | Deterministically flush routes, findings, and hits before each request ends (auto-enabled on AWS Lambda, Cloud Functions, Cloud Run, and Azure Functions) |
+| `IAST_FLUSH_TIMEOUT_MS` | `1500` | Strict fail-open timeout in milliseconds (`50`–`10000`) for per-request flush |
 | `IAST_ENABLED` | On | Set `0`/`false` to disable instrumentation without changing startup commands |
 
 <a id="what-it-covers"></a>

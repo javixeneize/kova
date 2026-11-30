@@ -1,7 +1,7 @@
 'use strict';
 
 const agent = require('./agent');
-const { Config } = require('./config');
+const { Config, detectServerlessPlatform, isServerless, serverlessServiceName } = require('./config');
 const context = require('./context');
 const coverage = require('./coverage');
 const { KovaBlocked } = require('./errors');
@@ -29,7 +29,11 @@ module.exports = {
   serviceName: agent.serviceName,
   emit: agent.emit,
   guarded: agent.guarded,
+  flush: agent.flush,
   Config,
+  detectServerlessPlatform,
+  isServerless,
+  serverlessServiceName,
   KovaBlocked,
   RULES,
   SEVERITY_ORDER,
