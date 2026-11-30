@@ -144,6 +144,7 @@ function install(overrides = {}) {
   context.onRequestEnd((ctx) => coverage.record(ctx));
   hook.installHookLoader();
   require('./frameworks').install();
+  require('./sinks').install();
 
   if (!exitSummaryHooked) {
     exitSummaryHooked = true;
