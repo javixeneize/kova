@@ -88,7 +88,8 @@ public final class KovaAgent {
     private static void installTransformers(Instrumentation inst) {
         if (inst == null) return;
         io.kova.agent.frameworks.FrameworkTransformers.install(inst);
-        Log.debug("ByteBuddy framework instrumentation pipeline initialized", null);
+        io.kova.agent.sinks.SinkTransformers.install(inst);
+        Log.debug("ByteBuddy framework & sink instrumentation pipeline initialized", null);
     }
 
     private static final class FailOpenListener extends AgentBuilder.Listener.Adapter {
