@@ -42,10 +42,11 @@ function ensureTimer() {
   }
   if (!exitHooked) {
     exitHooked = true;
+    let exitFlushed = false;
     process.on('beforeExit', () => {
-      if (counts.size > 0) {
-        report().catch(() => {});
-      }
+      if (exitFlushed || counts.size === 0) return;
+      exitFlushed = true;
+      report().catch(() => {});
     });
   }
 }

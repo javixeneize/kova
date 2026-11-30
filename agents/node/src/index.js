@@ -30,6 +30,7 @@ module.exports = {
   emit: agent.emit,
   guarded: agent.guarded,
   flush: agent.flush,
+  wrapLambda: frameworks.lambda.wrapHandler,
   Config,
   detectServerlessPlatform,
   isServerless,

@@ -5,6 +5,7 @@ const expressFw = require('./express');
 const fastifyFw = require('./fastify');
 const koaFw = require('./koa');
 const nestjsFw = require('./nestjs');
+const lambdaFw = require('./lambda');
 
 function install() {
   httpFw.install();
@@ -12,6 +13,7 @@ function install() {
   fastifyFw.install();
   koaFw.install();
   nestjsFw.install();
+  lambdaFw.install();
 }
 
 module.exports = {
@@ -21,4 +23,5 @@ module.exports = {
   fastify: fastifyFw,
   koa: koaFw,
   nestjs: nestjsFw,
+  lambda: lambdaFw,
 };

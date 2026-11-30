@@ -67,14 +67,14 @@ def start(**overrides) -> Config:
             return cfg
         _started = True
 
-        from .frameworks import django_hooks, flask_hooks, starlette_hooks
+        from .frameworks import django_hooks, flask_hooks, lambda_hooks, starlette_hooks
         from .sinks import (code, commands, deserialize, files, hashes, ldap, mongo, mysql, network, postgres, regexes,
                             sqlite, templates, xmlparsers)
 
         installers = [commands.install, sqlite.install, mysql.install, postgres.install, mongo.install, ldap.install,
                       files.install, network.install, code.install, templates.install, deserialize.install,
                       xmlparsers.install, hashes.install,
-                      flask_hooks.install, django_hooks.install, starlette_hooks.install]
+                      flask_hooks.install, django_hooks.install, starlette_hooks.install, lambda_hooks.install]
         if "regex-injection" not in cfg.disabled:  # the regex hook sits on a hot path: skip it when unused
             installers.append(regexes.install)
         for install in installers:
