@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Find the flaws. Stop the attacks.</strong><br>
-  Zero-code runtime <strong>IAST + RASP</strong> for Java, Node.js, and Python web apps — single-file collector, live dashboard, SARIF 2.1.0 for CI.
+  Zero-code runtime <strong>IAST + RASP</strong> for Java, Node.js, Python, and Go web apps &amp; AWS Lambda — single-file collector, live dashboard, SARIF 2.1.0 for CI.
 </p>
 
 <p align="center">
@@ -15,6 +15,7 @@
   <img src="https://img.shields.io/badge/java-11%2B-ed8b00?logo=openjdk&logoColor=white" alt="Java 11+">
   <img src="https://img.shields.io/badge/node.js-18%2B-339933?logo=nodedotjs&logoColor=white" alt="Node.js 18+">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white" alt="Python 3.9+">
+  <img src="https://img.shields.io/badge/go-1.22%2B-00add8?logo=go&logoColor=white" alt="Go 1.22+">
   <img src="https://img.shields.io/badge/rules-16%2B%20OWASP-be123c" alt="16+ OWASP rules">
   <img src="https://img.shields.io/badge/deps-zero%20runtime-22b8d9" alt="Zero runtime agent dependencies">
 </p>
@@ -76,18 +77,19 @@ kova --mode block --collector http://localhost:8800 --service rules-demo -- \
 
 Open **`http://localhost:8800`** to inspect the vulnerability, attack history, endpoint coverage, and attack-surface map.
 
-> 👉 Full hands-on demos for **Java (Spring Boot)**, **Node.js (Express/Fastify)**, and **Python** + live `curl` examples: **[docs/testing.md](docs/testing.md)**.
+> 👉 Full hands-on demos for **Java (Spring Boot)**, **Node.js (Express/Fastify)**, **Python**, and **Go (`net/http`/Gin/Lambda)** + live `curl` examples: **[docs/testing.md](docs/testing.md)**.
 
 <a id="attach-agent"></a>
 ## 🔌 Attach Kova to your app
 
-Set one environment variable for your stack and start your app completely normally — no code changes required:
+Set one environment variable (or compile with `kova-go build` for Go) and run your app completely normally — no code changes required:
 
-| Stack | Set this environment variable | Start normally | Guide |
+| Stack | Attach / build | Start normally | Guide |
 |---|---|---|---|
 | ☕ **Java / JVM** | `JAVA_TOOL_OPTIONS="-javaagent:/opt/kova/kova-agent.jar"` | `java -jar myapp.jar` *(Spring Boot, WebFlux, Servlet, JAX-RS, Micronaut)* | **[Java guide →](docs/agent-java.md)** |
 | 🟩 **Node.js / TS** | `NODE_OPTIONS="--require /opt/kova/agents/node/register.cjs"` *(or `--import .../register.mjs`)* | `npm start`, `yarn`, `pnpm`, `node`, `pm2` *(Express, Fastify, Koa, NestJS)* | **[Node.js guide →](docs/agent-node.md)** |
 | 🐍 **Python** | `PYTHONPATH="/opt/kova/iast_agent/bootstrap"` | `gunicorn`, `uvicorn`, `python app.py` *(Flask, FastAPI, Django, WSGI)* | **[Python guide →](docs/agent.md)** |
+| 🐹 **Go** | `kova-go build -o myapp .` *(compile-time `-toolexec`, zero `go.mod` edits)* | `./myapp` *(`net/http`, Gin, Echo, Chi, Fiber, `aws-lambda-go`)* | **[Go guide →](docs/agent-go.md)** |
 
 Shared agent environment variables:
 
@@ -98,9 +100,9 @@ export IAST_MODE="report"                       # "report" (IAST) or "block" (IA
 # export IAST_ENABLED="0"                       # instant kill-switch without redeploying
 ```
 
-> **Serverless / AWS Lambda?** Attach Kova's zero-dependency Lambda Layers (Python, Node.js, Java + SnapStart) or run on Cloud Run / Cloud Functions with automatic freeze-safe flush: **[Serverless & AWS Lambda guide →](docs/serverless.md)**.
+> **Serverless / AWS Lambda?** Attach Kova's zero-dependency Lambda Layers (Python, Node.js, Java + SnapStart), cross-compile Go (`provided.al2023`) with `kova-go build`, or run on Cloud Run / Cloud Functions with automatic freeze-safe flush: **[Serverless & AWS Lambda guide →](docs/serverless.md)**.
 >
-> **Scope & Roadmap:** Kova instruments backend services, server-side SSR/BFF layers, and FaaS handlers (client-side browser DOM/SPA is out of scope). **Go** (Phase 4) is tracked in the **[Roadmap (#16)](https://github.com/javixeneize/kova/issues/16)**.
+> **Scope:** Kova instruments backend services, server-side SSR/BFF layers, and FaaS handlers across Java, Node.js, Python, and Go (client-side browser DOM/SPA is out of scope).
 
 <a id="dashboard"></a>
 ## 🖼️ Dashboard
@@ -145,9 +147,10 @@ See the full rule matrix in **[docs/agent.md#what-it-detects](docs/agent.md#what
 | ☕ [Java / JVM agent](docs/agent-java.md) | `JAVA_TOOL_OPTIONS`, `-javaagent`, Spring Boot / WebFlux / Servlet, Maven/Gradle, Docker/K8s, CI |
 | 🟩 [Node.js / TS agent](docs/agent-node.md) | `NODE_OPTIONS` (CJS & ESM), `kova-node`, Express/Fastify/Koa/NestJS, source maps, Docker/K8s, CI |
 | 🐍 [Python agent](docs/agent.md) | `PYTHONPATH`, `kova` CLI, Flask/FastAPI/Django/WSGI, 16-rule matrix, Docker/K8s, CI |
-| ⚡ [Serverless & AWS Lambda](docs/serverless.md) | Lambda Layers (Python, Node.js, Java + SnapStart), API Gateway v1/v2, ALB, Cloud Run, SAM/Terraform/CDK |
+| 🐹 [Go agent](docs/agent-go.md) | `kova-go build` (`-toolexec`), `net/http`/Gin/Echo/Chi/Fiber, AWS Lambda Go, Docker/K8s, CI |
+| ⚡ [Serverless & AWS Lambda](docs/serverless.md) | Lambda Layers (Python, Node.js, Java + SnapStart), Go `provided.al2023`, API Gateway v1/v2, ALB, Cloud Run, SAM/Terraform/CDK |
 | 📊 [Collector & dashboard](docs/dashboard.md) | `kova-server`, persistence (`iast.db`), auth & reverse proxy, views, exports, REST/SSE API |
-| 🧪 [Testing & demos](docs/testing.md) | End-to-end Java, Node.js, and Python demos, live `curl` commands, and test suites |
+| 🧪 [Testing & demos](docs/testing.md) | End-to-end Java, Node.js, Python, and Go demos, live `curl` commands, and test suites |
 | 🛰️ [Agent protocol](docs/protocol.md) | Language-agnostic telemetry API & JSON Schemas (`spec/protocol/`) |
 | 🎯 [Conformance suite](docs/conformance.md) | Cross-language detection vectors (`spec/vectors/`) |
 

@@ -1,6 +1,6 @@
 # 🧪 Testing & attaching Kova
 
-Three things on this page: how to **attach Kova to your own app** (Python, Node.js, or Java), how to
+Three things on this page: how to **attach Kova to your own app** (Python, Node.js, Java, or Go), how to
 **exercise the bundled demo apps** by hand, and how to **run the automated test suites**. 🥊
 
 **On this page:**
@@ -94,10 +94,27 @@ gunicorn -w 4 app:app       # or python app.py / uvicorn main:app / python manag
 
 See [docs/agent.md](agent.md) for all Python options, Django/WSGI notes, and CI SARIF setup.
 
-> **Scope note:** Kova instruments backend services and **server-side SSR / BFF layers** (including
-> Express, Fastify, Spring Boot, Django, FastAPI, and Next.js/Nuxt server routes). Client-side
-> browser SPA / DOM code is out of scope, and native serverless (AWS Lambda / Cloud Functions) is
-> planned in Phase 4.
+### 🐹 Go (`net/http`, Gin, Echo, Chi, Fiber, AWS Lambda)
+
+Build the `kova-go` CLI once and compile your Go service with `kova-go build` (zero changes to your
+`go.mod` or source code):
+
+```sh
+go build -C /path/to/kova/agents/go -o /usr/local/bin/kova-go ./cmd/kova-go
+kova-go build -o myapp .
+
+export IAST_COLLECTOR="http://localhost:8800"
+export IAST_SERVICE="myapp"
+export IAST_MODE="report"   # or "block"
+./myapp
+```
+
+See [docs/agent-go.md](agent-go.md) for Gin/Echo/Chi/Fiber wrappers, multi-stage Dockerfiles, AWS
+Lambda Go (`provided.al2023`), and CI SARIF setup.
+
+> **Scope note:** Kova instruments backend services, **server-side SSR / BFF layers**, and **FaaS /
+> AWS Lambda handlers** across Java, Node.js, Python, and Go (see [docs/serverless.md](serverless.md)).
+> Client-side browser SPA / DOM code is out of scope.
 
 ---
 
@@ -181,7 +198,7 @@ curl -G 'http://localhost:8000/echo' --data-urlencode 'msg=hi; id'        # atta
 
 The Django ASGI demo runs the same way with `python -m uvicorn tests.fixtures.django_app:application`.
 
-### 4️⃣ Try the Node.js and Java demos too
+### 4️⃣ Try the Node.js, Java, and Go demos too
 
 With `kova-server` running on `http://localhost:8800`, you can send multi-language traffic into the
 exact same dashboard:
@@ -217,6 +234,21 @@ java -javaagent:agents/java/target/kova-agent.jar \
 
 # Or run the full automated Spring Boot report + block + SARIF E2E script:
 python3 agents/java/examples/spring-boot-demo/verify-e2e.py
+```
+
+**Go (`net/http`, Gin & AWS Lambda Go):**
+
+```sh
+go build -C agents/go -o /tmp/kova-go ./cmd/kova-go
+KOVA_GO_AGENT_DIR="$PWD/agents/go" /tmp/kova-go build -o /tmp/nethttp-demo ./agents/go/examples/nethttp-demo
+
+IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=go-nethttp-demo IAST_MODE=report \
+  /tmp/nethttp-demo \
+  "GET /users?name=alice" "GET /users?name=%27%20OR%20%271%27=%271" \
+  "GET /file?name=../../etc/passwd" "GET /ping?host=localhost%3Bid"
+
+# Or run the full automated Go E2E script (net/http + Gin + AWS Lambda Go + SARIF 2.1.0):
+python3 agents/go/examples/verify-e2e.py
 ```
 
 ### 5️⃣ Block attacks in RASP mode (Python)
@@ -259,7 +291,9 @@ Every push and pull request runs the full suite automatically in GitHub Actions
 - **Python matrix**: Python 3.9, 3.11, 3.12, and 3.13 with Flask, Django, FastAPI, MongoDB, LDAP, XML, YAML, HTTP clients, and the shared `spec/vectors/` conformance suite.
 - **SQL drivers (zero skips)**: throwaway PostgreSQL and MariaDB servers exercising all 7 supported drivers (`psycopg`, `psycopg2`, `asyncpg`, `PyMySQL`, `mysqlclient`, `mysql-connector-python`, `aiomysql`).
 - **Node.js agent (Node 20 & 22)**: core unit tests, framework integrations (Express, Fastify, Koa, `node:http`), shared conformance vectors (`104/104`), and `kova-node` E2E tests in report and block mode (`125` tests).
-- **Java agent (JDK 17 & 21)**: shaded `kova-agent.jar` build, JUnit + Jetty Servlet + shared conformance vectors (`117` tests), plus live Spring Boot 3 `-javaagent` E2E (`verify-e2e.py`) verifying report mode, SARIF 2.1.0, collector route discovery/hits, and RASP `403` blocking.
+- **Java agent (JDK 17 & 21)**: shaded `kova-agent.jar` build, JUnit + Jetty Servlet + shared conformance vectors (`117` tests), plus live Spring Boot 3 `-javaagent` E2E (`verify-e2e.py`) and Java AWS Lambda `RequestHandler` E2E (`verify-lambda-e2e.py`).
+- **Go agent (Go 1.22 & 1.23)**: zero-dep check on `agents/go/go.mod`, `go vet ./...`, `go test -race -v ./...` (104/104 shared conformance vectors + `-toolexec` tests), and live `net/http` + Gin + AWS Lambda Go E2E (`agents/go/examples/verify-e2e.py`).
+- **Serverless Lambda Layers E2E**: reproducible Python, Node.js, and Java Layer ZIP packaging & live E2E (`serverless/verify-layers-e2e.py`).
 - **Dashboard build**: Node 22 `npm ci && npm run build` verifying the Vue 3 bundle.
 - **Docs & SARIF smoke check**: verifies all Markdown links/anchors across `README.md`, governance files, and `docs/*.md`, plus SARIF 2.1.0 CLI output.
 
@@ -276,6 +310,10 @@ python -m unittest discover -s tests -t .
 mvn -B -f agents/java/pom.xml package
 mvn -B -f agents/java/examples/spring-boot-demo/pom.xml package -DskipTests
 python3 agents/java/examples/spring-boot-demo/verify-e2e.py
+
+# Go agent, 104 conformance vectors & net/http + Gin + Lambda E2E
+(cd agents/go && go vet ./... && go test -race -v ./...)
+python3 agents/go/examples/verify-e2e.py
 ```
 
 Run a single test file or individual test case:

@@ -1,6 +1,6 @@
 # ⚡ Serverless & AWS Lambda
 
-Kova instruments **AWS Lambda**, **Google Cloud Functions**, **Google Cloud Run**, and **Azure Functions** across **Java**, **Node.js**, and **Python** with **zero application code changes**.
+Kova instruments **AWS Lambda**, **Google Cloud Functions**, **Google Cloud Run**, and **Azure Functions** across **Java**, **Node.js**, **Python**, and **Go** with **zero application code changes**.
 
 In serverless (FaaS) runtimes, the cloud provider freezes the execution environment the moment a handler returns. Kova detects FaaS environments automatically, flushes routes, findings, and hit counts synchronously before returning (within a strict fail-open latency budget), defaults the service name to the function name, and writes any local files under `/tmp`.
 
@@ -21,13 +21,14 @@ In serverless (FaaS) runtimes, the cloud provider freezes the execution environm
 <a id="at-a-glance"></a>
 ## 🧭 At a glance
 
-| Runtime | Lambda Layer ZIP | Env var on your function | Zero-code hook |
+| Runtime | Packaging / Layer | Env var on your function | Zero-code hook |
 |---|---|---|---|
 | ☕ **Java 17 / 21** | `kova-java-layer.zip` | `JAVA_TOOL_OPTIONS="-javaagent:/opt/kova/kova-agent.jar"` | ByteBuddy on `RequestHandler.handleRequest` + CRaC/SnapStart |
 | 🟩 **Node.js 20 / 22** | `kova-nodejs-layer.zip` | `AWS_LAMBDA_EXEC_WRAPPER="/opt/kova-lambda-wrapper"` | `_HANDLER` & `UserFunction.load` CJS hook *(or `kova.wrapLambda` for ESM)* |
 | 🐍 **Python 3.11–3.13** | `kova-python-layer.zip` | `AWS_LAMBDA_EXEC_WRAPPER="/opt/kova-lambda-wrapper"` | `awslambdaric.bootstrap` & `_HANDLER` import hook |
+| 🐹 **Go (`provided.al2023`)** | Built into `bootstrap` via `kova-go build` *(no Layer needed)* | Standard `IAST_*` env vars only | Compile-time `-toolexec` hook on `aws-lambda-go/lambda.Start*` *(or `kova.WrapLambda`)* |
 
-All three Layers have **zero third-party runtime dependencies** (Java bundles ByteBuddy inside `kova-agent.jar`).
+All four runtimes have **zero third-party runtime dependencies** (Java bundles ByteBuddy inside `kova-agent.jar`; Go compiles Kova directly into your static `bootstrap` binary).
 
 ---
 
@@ -122,6 +123,17 @@ JAVA_TOOL_OPTIONS=-javaagent:/opt/kova/kova-agent.jar
 ```
 
 ByteBuddy instruments every concrete `com.amazonaws.services.lambda.runtime.RequestHandler.handleRequest` implementation automatically — whether it accepts `APIGatewayV2HTTPEvent`, `APIGatewayProxyRequestEvent`, `ApplicationLoadBalancerRequestEvent`, or `Map<String, Object>`.
+
+### 🐹 Go Lambda (`provided.al2023` / `aws-lambda-go`)
+
+Go Lambda functions deploy a single static Linux `bootstrap` binary on `provided.al2023`, so **no Lambda Layer is needed** — just compile your existing `aws-lambda-go` function with `kova-go build`:
+
+```sh
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 kova-go build -o bootstrap .
+zip function.zip bootstrap
+```
+
+`kova-go` automatically wraps `lambda.Start`, `lambda.StartWithOptions`, `lambda.StartWithContext`, and `lambda.StartHandler*` at compile time without modifying your `go.mod` or handler source (or wrap explicitly with `lambda.Start(kova.WrapLambda(myHandler))`). On Lambda, Kova auto-detects `AWS_LAMBDA_FUNCTION_NAME`, enables freeze-safe flush, parses API Gateway v1/v2, Function URLs, ALB, and non-HTTP events, and returns typed HTTP `403` responses in `block` mode. See [`agents/go/examples/lambda-demo/`](../agents/go/examples/lambda-demo) and [docs/agent-go.md](agent-go.md).
 
 ---
 
