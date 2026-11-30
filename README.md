@@ -51,7 +51,7 @@ A self-contained collector and dashboard bring it all together: every app, its o
 
 - 🔍 **It sees what really runs.** No guessing from static source code: Kova inspects the actual SQL, command, file path, XML, pickle, or URL your app is about to execute, with the request's values already in it.
 - 🎯 **Flaw or attack, told apart.** A harmless value reaching unsafe code is a *vulnerability* to fix. A malicious payload that alters syntax or target is an *attack* — and in `block` mode it never gets to run.
-- 🧩 **Zero code changes.** Wrap your start command (`kova`, `kova-node`, or `-javaagent`) or set one environment variable (`PYTHONPATH`, `NODE_OPTIONS`, or `JAVA_TOOL_OPTIONS`) in Docker and Kubernetes.
+- 🧩 **Zero code changes.** Set one environment variable (`JAVA_TOOL_OPTIONS`, `NODE_OPTIONS`, or `PYTHONPATH`) and start your app normally — or pass the runtime flag / CLI wrapper in local dev and CI.
 - 📊 **Everything in one place.** Multi-app overview, vulnerability triage with notes, attack history, route execution coverage, interactive endpoint-to-sink SVG map, and live SSE feed.
 - 🧹 **Numbers you can trust.** A vulnerability counts once (with its attacks folded in), attacks keep a 30-day history, and triage decisions on code apply consistently to its attacks.
 - 🔒 **Safe by design.** Sensitive headers, cookies, password/token parameters, and inline `Bearer`/`Basic` tokens are scrubbed before leaving the process; agent errors never crash your app.
@@ -99,66 +99,76 @@ kova --collector http://localhost:8800 --service shop -- python -m uvicorn main:
 <a id="attach-agent"></a>
 ## 🔌 Attach Kova to your app
 
-You never import Kova in your application code. Start the collector once (`kova-server`, listening on `http://localhost:8800`), then start your app through the agent for your stack. Add `IAST_MODE=block` (or `--mode block`) whenever you want RASP blocking (`403`) on confirmed exploits.
+**No code changes, and no need to change how you start your app.** Start the collector once
+(`kova-server` on `http://localhost:8800`), set one environment variable for your runtime, and run
+your application completely normally.
 
-### 🐍 Python (Flask, FastAPI / Starlette, Django, Gunicorn)
+| Stack | Set this environment variable | Start your app normally |
+|---|---|---|
+| ☕ **Java / JVM** | `JAVA_TOOL_OPTIONS="-javaagent:/opt/kova/kova-agent.jar"` | `java -jar myapp.jar` *(or Spring Boot, Tomcat, Gradle)* |
+| 🟩 **Node.js / TS** | `NODE_OPTIONS="--require /opt/kova/agents/node/register.cjs"` *(or `--import .../register.mjs` for ESM)* | `npm start`, `yarn start`, `pnpm start` *(or `node`, `pm2`, `tsx`)* |
+| 🐍 **Python** | `PYTHONPATH="/opt/kova/iast_agent/bootstrap"` | `python app.py` *(or `uvicorn`, `gunicorn`, `flask`)* |
 
-Install the Python agent (`pip install -e .` from this repo), then prefix your start command with `kova`:
-
-```sh
-# Flask / FastAPI / Django / Gunicorn
-kova --collector http://localhost:8800 --service my-py-api -- python -m uvicorn main:app --port 8000
-kova --collector http://localhost:8800 --service my-py-api -- gunicorn -w 4 app:app
-```
-
-In Docker or Kubernetes (no CLI wrapper needed):
-
-```sh
-PYTHONPATH=/opt/kova/iast_agent/bootstrap \
-IAST_COLLECTOR=http://kova-collector:8800 IAST_SERVICE=my-py-api IAST_MODE=report \
-gunicorn -w 4 app:app
-```
-
-Full Python guide (settings, WSGI, Docker/K8s, CI): [docs/agent.md](docs/agent.md).
-
-### 🟩 Node.js / TypeScript (Express, Fastify, Koa, NestJS, SSR servers)
-
-Point Node at `agents/node/` (zero runtime dependencies — no `npm install` needed in production):
-
-```sh
-# CLI launcher (CommonJS or ESM)
-node /path/to/kova/agents/node/bin/kova-node.js \
-  --collector http://localhost:8800 --service my-node-api -- node server.js
-
-# Or attach directly with NODE_OPTIONS (Docker / Kubernetes / pm2 / npm scripts)
-NODE_OPTIONS="--require /path/to/kova/agents/node/register.cjs" \
-IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-node-api IAST_MODE=report \
-node server.js
-
-# Native ESM ("type": "module")
-NODE_OPTIONS="--import /path/to/kova/agents/node/register.mjs" \
-IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-node-api \
-node server.mjs
-```
-
-Full Node.js guide (Express/Fastify/Koa/NestJS, TypeScript source maps, Docker/K8s, CI): [docs/agent-node.md](docs/agent-node.md).
+Shared settings across all agents:
+- `IAST_COLLECTOR=http://localhost:8800` — collector URL for findings, routes, and hits
+- `IAST_SERVICE=myapp` — application name shown in the dashboard
+- `IAST_MODE=report` *(default)* or `block` *(RASP HTTP `403` on confirmed exploits)*
+- `IAST_ENABLED=0` — instant kill-switch to turn Kova off without changing your deployment
 
 ### ☕ Java / JVM (Spring Boot / MVC, WebFlux, Servlet, Tomcat, Jetty)
 
-Build the single shaded JAR once (`mvn -f agents/java/pom.xml package` -> `agents/java/target/kova-agent.jar`), then attach via `-javaagent` or `JAVA_TOOL_OPTIONS`:
+Build the single shaded JAR once (`mvn -f agents/java/pom.xml package` → `agents/java/target/kova-agent.jar`),
+set `JAVA_TOOL_OPTIONS`, and start your app normally:
 
 ```sh
-# Direct -javaagent
-IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-spring-api IAST_MODE=report \
-java -javaagent:/opt/kova/kova-agent.jar -jar app.jar
+export JAVA_TOOL_OPTIONS="-javaagent:/opt/kova/kova-agent.jar"
+export IAST_COLLECTOR="http://localhost:8800"
+export IAST_SERVICE="myapp"
+export IAST_MODE="report"   # or "block"
 
-# Or zero-touch via JAVA_TOOL_OPTIONS (Docker / Kubernetes / systemd)
-JAVA_TOOL_OPTIONS="-javaagent:/opt/kova/kova-agent.jar" \
-IAST_COLLECTOR=http://kova-collector:8800 IAST_SERVICE=my-spring-api IAST_MODE=block \
-java -jar app.jar
+java -jar myapp.jar
 ```
 
+*(If you already use `JAVA_TOOL_OPTIONS`, append to it: `JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -javaagent:/opt/kova/kova-agent.jar"`. Prefer a one-liner? Pass `-javaagent` **before** `-jar`: `java -javaagent:/opt/kova/kova-agent.jar=collector=http://localhost:8800,service=myapp -jar myapp.jar`.)*
+
 Full Java guide (Spring Boot, Maven/Gradle test integration, Docker/K8s, CI): [docs/agent-java.md](docs/agent-java.md).
+
+### 🟩 Node.js / TypeScript (Express, Fastify, Koa, NestJS, SSR servers)
+
+Set `NODE_OPTIONS` pointing at `agents/node/` (zero runtime dependencies) and start your app with
+`npm`, `yarn`, `pnpm`, `node`, `pm2`, or `tsx`:
+
+```sh
+# CommonJS (for native ESM use: --import /opt/kova/agents/node/register.mjs)
+export NODE_OPTIONS="--require /opt/kova/agents/node/register.cjs"
+export IAST_COLLECTOR="http://localhost:8800"
+export IAST_SERVICE="myapp"
+export IAST_MODE="report"   # or "block"
+
+npm start                   # or yarn start / pnpm start / node server.js
+```
+
+*(If you already set `NODE_OPTIONS`, append to it. Prefer an explicit flag or CI launcher? Run `node --require /opt/kova/agents/node/register.cjs server.js`, or `kova-node --fail-on high --sarif kova.sarif -- node server.js` in CI.)*
+
+Full Node.js guide (Express/Fastify/Koa/NestJS, TypeScript source maps, Docker/K8s, CI): [docs/agent-node.md](docs/agent-node.md).
+
+### 🐍 Python (Flask, FastAPI / Starlette, Django, Gunicorn)
+
+Point `PYTHONPATH` at `iast_agent/bootstrap` so Python loads Kova automatically via `sitecustomize.py`,
+and start your app normally:
+
+```sh
+export PYTHONPATH="/opt/kova/iast_agent/bootstrap"
+export IAST_COLLECTOR="http://localhost:8800"
+export IAST_SERVICE="myapp"
+export IAST_MODE="report"   # or "block"
+
+gunicorn -w 4 app:app       # or python app.py / uvicorn main:app / python manage.py runserver
+```
+
+*(For local runs or CI with `--fail-on` and automatic SARIF export, you can also use the optional CLI launcher after `pip install -e .`: `kova --collector http://localhost:8800 --service myapp -- python -m uvicorn main:app`.)*
+
+Full Python guide (settings, WSGI, Docker/K8s, CI): [docs/agent.md](docs/agent.md).
 
 > **Scope note:** Kova instruments **backend services and server-side SSR / BFF layers** (Express, Fastify, Spring Boot, Django, FastAPI, Next.js/Nuxt server routes, etc.). Client-side browser SPA / DOM execution (DOM XSS, `innerHTML`, `localStorage`) is out of scope. **Go** (Phase 3) and native **Serverless / AWS Lambda & Cloud Functions** (Phase 4) are tracked in the [multi-language roadmap](https://github.com/javixeneize/kova/issues/16).
 
@@ -226,9 +236,9 @@ Kova's collector API is language-agnostic — all agents stream findings, routes
 
 | Agent | Startup (zero code changes) | Frameworks & runtime coverage |
 |---|---|---|
-| 🐍 **[Python](docs/agent.md)** (`iast_agent/`) | `kova -- python app.py` or `PYTHONPATH=...` | Flask, Django (WSGI & ASGI), FastAPI, Starlette, WSGI · `sqlite3`, `psycopg`, `psycopg2`, `asyncpg`, `PyMySQL`, `mysqlclient`, `mysql-connector-python`, `aiomysql`, `pymongo`, `ldap3`, `requests`/`httpx`/`aiohttp`, `lxml`/`xml.sax`, `Jinja2`, `pickle`, `PyYAML` |
-| 🟩 **[Node.js / TypeScript](docs/agent-node.md)** (`agents/node/`) | `kova-node -- node server.js` or `NODE_OPTIONS="--require @kova/agent/register"` | Express (v4/v5), Fastify, Koa (`@koa/router`), NestJS, `node:http`/`https` · `pg`, `mysql2`, `sqlite3`, `better-sqlite3`, `mssql`, Sequelize, TypeORM, Prisma raw, `mongodb`, Mongoose, `ldapjs`, `child_process`, `fs`, `fetch`/`axios`/`got`, `vm`, `ejs`/`pug`/`handlebars`/`nunjucks`, `js-yaml`, `lodash` (+ Prototype Pollution) |
-| ☕ **[Java / JVM](docs/agent-java.md)** (`agents/java/`) | `java -javaagent:kova-agent.jar -jar app.jar` or `JAVA_TOOL_OPTIONS` | Spring Boot / MVC, Spring WebFlux, Jakarta & Javax Servlet (Tomcat/Jetty/Undertow), JAX-RS, Micronaut · JDBC, `JdbcTemplate`, JPA/Hibernate, `ProcessBuilder`, `Files`, `HttpClient`, `ObjectInputStream`, SnakeYAML, JNDI/LDAP, SpEL, XXE, `MessageDigest` |
+| ☕ **[Java / JVM](docs/agent-java.md)** (`agents/java/`) | `JAVA_TOOL_OPTIONS="-javaagent:kova-agent.jar"` *(or `-javaagent` flag)* | Spring Boot / MVC, Spring WebFlux, Jakarta & Javax Servlet (Tomcat/Jetty/Undertow), JAX-RS, Micronaut · JDBC, `JdbcTemplate`, JPA/Hibernate, `ProcessBuilder`, `Files`, `HttpClient`, `ObjectInputStream`, SnakeYAML, JNDI/LDAP, SpEL, XXE, `MessageDigest` |
+| 🟩 **[Node.js / TypeScript](docs/agent-node.md)** (`agents/node/`) | `NODE_OPTIONS="--require .../register.cjs"` *(or `--import` ESM / `kova-node`)* | Express (v4/v5), Fastify, Koa (`@koa/router`), NestJS, `node:http`/`https` · `pg`, `mysql2`, `sqlite3`, `better-sqlite3`, `mssql`, Sequelize, TypeORM, Prisma raw, `mongodb`, Mongoose, `ldapjs`, `child_process`, `fs`, `fetch`/`axios`/`got`, `vm`, `ejs`/`pug`/`handlebars`/`nunjucks`, `js-yaml`, `lodash` (+ Prototype Pollution) |
+| 🐍 **[Python](docs/agent.md)** (`iast_agent/`) | `PYTHONPATH=.../iast_agent/bootstrap` *(or `kova -- ...` CLI)* | Flask, Django (WSGI & ASGI), FastAPI, Starlette, WSGI · `sqlite3`, `psycopg`, `psycopg2`, `asyncpg`, `PyMySQL`, `mysqlclient`, `mysql-connector-python`, `aiomysql`, `pymongo`, `ldap3`, `requests`/`httpx`/`aiohttp`, `lxml`/`xml.sax`, `Jinja2`, `pickle`, `PyYAML` |
 
 <a id="docs"></a>
 ## 📚 Docs

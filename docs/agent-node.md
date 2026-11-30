@@ -19,11 +19,39 @@ servers across Node 18, 20, and 22+.
 <a id="starting-it"></a>
 ## 🚀 Starting it
 
-### The `kova-node` launcher
+### Attach via `NODE_OPTIONS` (recommended — zero command changes)
 
-Prefix your normal Node.js start command with `kova-node`. It injects `--require @kova/agent/register`
-via `NODE_OPTIONS`, runs your app unmodified, forwards `SIGTERM`/`SIGHUP`, and writes a SARIF 2.1.0
-report on exit:
+Set `NODE_OPTIONS` and start your app normally with `npm`, `yarn`, `pnpm`, `node`, `pm2`, or `tsx` —
+zero changes to application code or `package.json`:
+
+```sh
+# CommonJS (and mixed CJS/ESM):
+export NODE_OPTIONS="--require /opt/kova/agents/node/register.cjs"
+export IAST_COLLECTOR="http://localhost:8800"
+export IAST_SERVICE="shop"
+export IAST_MODE="report"   # or "block"
+
+npm start                   # or yarn start / pnpm start / node server.js
+```
+
+For native ESM (`"type": "module"`, Node 18.19+ / 20.6+ / 22+), use `--import`:
+
+```sh
+export NODE_OPTIONS="--import /opt/kova/agents/node/register.mjs"
+export IAST_COLLECTOR="http://localhost:8800"
+export IAST_SERVICE="shop"
+
+npm start                   # or yarn start / pnpm start / node server.mjs
+```
+
+If `NODE_OPTIONS` is already set (for example `--enable-source-maps`), append to it. Set
+`IAST_ENABLED=0` to turn Kova off without changing your deployment. You can also pass the flag
+directly on `node` before your script: `node --require /opt/kova/agents/node/register.cjs server.js`.
+
+### Optional CLI launcher (`kova-node`) for local dev & CI
+
+For local runs or CI pipelines where you want `--fail-on` exit codes and automatic SARIF 2.1.0
+generation on exit, wrap your start command with `kova-node`:
 
 ```sh
 # From this repository checkout:
@@ -55,22 +83,6 @@ node bin/kova-node.js --collector http://localhost:8800 --service express-demo -
 | `--sarif FILE` | Next to `--output` | SARIF 2.1.0 file generated when the command exits |
 | `--fail-on SEVERITY` | None | Exit with code `1` if any finding is at least `critical`, `high`, `medium`, or `low` |
 | `--append` | Off | Keep findings from earlier runs instead of overwriting `--output` |
-
-### Without the launcher: `NODE_OPTIONS` (CJS & ESM)
-
-Inject the agent directly with `NODE_OPTIONS` — zero changes to application code or `package.json`:
-
-```sh
-# CommonJS (and mixed CJS/ESM):
-NODE_OPTIONS="--require /opt/kova/agents/node/register.cjs" \
-IAST_COLLECTOR=http://kova-collector:8800 IAST_SERVICE=shop IAST_MODE=block \
-node server.js
-
-# Native ESM (Node 18.19+ / 20.6+ / 22+):
-NODE_OPTIONS="--import /opt/kova/agents/node/register.mjs" \
-IAST_COLLECTOR=http://kova-collector:8800 IAST_SERVICE=shop IAST_MODE=block \
-node server.mjs
-```
 
 ### Docker
 

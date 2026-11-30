@@ -19,10 +19,38 @@ through middleware. 🐍
 <a id="starting-it"></a>
 ## 🚀 Starting it
 
-### The `kova` launcher
+### Attach via `PYTHONPATH` (recommended — zero command changes)
+
+Put `iast_agent/bootstrap` first on `PYTHONPATH` and start your app completely normally. Python
+imports `sitecustomize.py` automatically at startup — works cleanly with Flask, FastAPI/Uvicorn,
+Django, and pre-fork servers like Gunicorn or uWSGI (`os.register_at_fork` resets background
+threads and locks in child workers):
+
+```sh
+export PYTHONPATH="/path/to/kova/iast_agent/bootstrap"
+export IAST_COLLECTOR="http://localhost:8800"
+export IAST_SERVICE="shop"
+export IAST_MODE="report"   # or "block"
+
+gunicorn -w 4 app:app       # or python app.py / uvicorn main:app / python manage.py runserver
+```
+
+Set `IAST_ENABLED=0` to disable Kova without changing your deployment. In a **Dockerfile**:
+
+```dockerfile
+COPY kova /opt/kova
+ENV PYTHONPATH=/opt/kova/iast_agent/bootstrap \
+    IAST_COLLECTOR=http://kova-collector:8800 \
+    IAST_SERVICE=shop \
+    IAST_MODE=block \
+    IAST_OUTPUT=/dev/null
+```
+
+### Optional CLI launcher (`kova`) for local dev & CI
 
 Install Kova (`pip install -e .` from this repository; add `[server]` to install the collector too),
-then place `kova` in front of the command that starts your app. Everything after `--` runs as usual:
+then prefix your start command with `kova` when you want convenient CLI flags, `--fail-on` exit
+codes, or automatic SARIF 2.1.0 generation on exit:
 
 ```sh
 kova --collector http://localhost:8800 --service shop -- python app.py
@@ -53,29 +81,6 @@ From a repository checkout, run the launcher module with the repo on `PYTHONPATH
 
 ```sh
 PYTHONPATH=/path/to/kova python -m iast_agent --collector http://localhost:8800 --service shop -- python app.py
-```
-
-### Without the launcher: Docker, Kubernetes, systemd
-
-Put `iast_agent/bootstrap` first on `PYTHONPATH` and configure the agent via environment variables.
-Python imports `sitecustomize.py` automatically at startup — works cleanly with pre-fork servers like
-Gunicorn or uWSGI (`os.register_at_fork` resets background threads and locks in child workers):
-
-```sh
-PYTHONPATH=/path/to/kova/iast_agent/bootstrap \
-IAST_COLLECTOR=http://kova-collector:8800 IAST_SERVICE=shop IAST_MODE=block \
-gunicorn -w 4 app:app
-```
-
-In a **Dockerfile**:
-
-```dockerfile
-COPY kova /opt/kova
-ENV PYTHONPATH=/opt/kova/iast_agent/bootstrap \
-    IAST_COLLECTOR=http://kova-collector:8800 \
-    IAST_SERVICE=shop \
-    IAST_MODE=block \
-    IAST_OUTPUT=/dev/null
 ```
 
 In a **Kubernetes** Deployment:
