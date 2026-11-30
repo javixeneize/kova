@@ -24,9 +24,15 @@ kova-server                    # dashboard & collector on http://localhost:8800
 ```
 
 Then set one environment variable for your stack (`JAVA_TOOL_OPTIONS`, `NODE_OPTIONS`, or `PYTHONPATH`)
-plus `IAST_COLLECTOR` / `IAST_SERVICE`, and run your app completely normally. Switch `IAST_MODE` to
-`block` whenever you want confirmed exploits blocked with HTTP `403`, or set `IAST_ENABLED=0` to
-disable Kova instantly without touching your deployment.
+plus `IAST_COLLECTOR` / `IAST_SERVICE`, and run your app completely normally.
+
+> **IAST (`report`) vs. RASP (`block`):**
+> - `IAST_MODE=report` *(default)* — **IAST only**: reports vulnerabilities and attacks without
+>   blocking requests (attacks appear as **Exploited** in the dashboard).
+> - `IAST_MODE=block` — **IAST + RASP**: blocks confirmed exploits before the sink runs, returns
+>   HTTP `403`, and marks them as **Blocked**. Harmless values and posture rules (`weak-hash`,
+>   `insecure-cookie`) are never blocked. Restart your app after changing `IAST_MODE`.
+> - `IAST_ENABLED=0` — disables Kova instantly without changing your deployment.
 
 ### ☕ Java / JVM (Spring Boot / MVC, WebFlux, Jakarta/Javax Servlet)
 
@@ -101,11 +107,14 @@ See [docs/agent.md](agent.md) for all Python options, Django/WSGI notes, and CI 
 ### 1️⃣ Start a collector
 
 ```sh
-kova-server
+kova-server                    # persists SQLite data in ./iast.db (gitignored)
 ```
 
-Open `http://localhost:8800`. To keep trial data separate from your main database, pass a temporary
-SQLite file:
+*(Without installing the CLI, run `python3 -m iast_server` from the repository root.)*
+
+Open `http://localhost:8800`. All findings, triage notes, routes, and attack history persist across
+restarts in `iast.db` (override with `--db /path/to/kova.db` or `IAST_SERVER_DB`). To test against
+a throwaway database instead:
 
 ```sh
 kova-server --db /tmp/kova-try.db

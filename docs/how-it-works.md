@@ -123,15 +123,25 @@ exit.
 Older databases are migrated automatically on startup.
 
 <a id="vulnerabilities-and-attacks"></a>
-### ⚖️ Vulnerabilities and attacks
+### ⚖️ Vulnerabilities (IAST) and attacks (RASP)
 
-The dashboard separates **what is broken in code** from **what attackers tried**:
+Kova separates **what is broken in code (IAST)** from **what attackers tried at runtime (RASP)**:
 
-- A **vulnerability** is a code flaw: one input reaching one sink in one function. Even if Kova sees
-  it both with a benign request (`vulnerable`) and with a malicious payload (`exploit`), the
-  Vulnerabilities view folds them into **one row** with its attack totals attached. If only an attack
-  ever reached that code, the attack represents the vulnerability on its own.
-- An **attack** is a runtime event where a malicious payload arrived, summarized over the last 30 days:
+#### 🔍 Vulnerabilities (IAST)
+A **vulnerability** is a code flaw: one input reaching one sink in one function. Even if Kova sees
+it both with a benign request (`vulnerable`) and with a malicious payload (`exploit`), the
+**Vulnerabilities** view folds them into **one row** with its attack totals attached. If only an
+attack ever reached that code, the attack represents the vulnerability on its own. Benign requests
+and posture rules (`weak-hash`, `insecure-cookie`) are never blocked.
+
+#### 🛡️ Attacks (RASP) & agent modes
+An **attack** is a runtime event where a malicious payload altered syntax or destination, summarized
+over the last 30 days. Whether Kova lets it through or stops it depends on `IAST_MODE`:
+
+| `IAST_MODE` | Behavior on confirmed exploit | Outcome recorded in **Attacks** |
+|---|---|---|
+| `report` *(default)* | Observes and reports only; the original call still runs | **Exploited** |
+| `block` *(RASP)* | Aborts before the sink runs and returns HTTP `403` | **Blocked** |
 
 | Metric | Meaning |
 |---|---|
