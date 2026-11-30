@@ -6,9 +6,11 @@ import io.kova.agent.context.ContextHolder;
 import io.kova.agent.context.RequestContext;
 import net.bytebuddy.asm.Advice;
 import net.bytebuddy.dynamic.ClassFileLocator;
+import net.bytebuddy.implementation.bytecode.assign.Assigner;
 import net.bytebuddy.matcher.ElementMatchers;
 
 import java.lang.instrument.Instrumentation;
+import java.lang.reflect.Method;
 
 /**
  * Installs ByteBuddy bytecode transformers for Jakarta/Javax Servlet, Spring MVC/Boot,
@@ -73,6 +75,19 @@ public final class FrameworkTransformers {
                 .transform((builder, td, cl, mod, pd) -> builder
                         .visit(Advice.to(WebFluxHandleAdvice.class, locator)
                                 .on(ElementMatchers.named("handle").and(ElementMatchers.takesArguments(1)))))
+                .installOn(inst);
+
+        // 5. AWS Lambda RequestHandler.handleRequest(I, Context)
+        BootstrapInstaller.baseAgentBuilder()
+                .type(ElementMatchers.hasSuperType(ElementMatchers.named("com.amazonaws.services.lambda.runtime.RequestHandler"))
+                        .and(ElementMatchers.not(ElementMatchers.isInterface()))
+                        .and(ElementMatchers.not(ElementMatchers.isAbstract())))
+                .transform((builder, td, cl, mod, pd) -> builder
+                        .visit(Advice.to(LambdaRequestHandlerAdvice.class, locator)
+                                .on(ElementMatchers.named("handleRequest")
+                                        .and(ElementMatchers.takesArguments(2))
+                                        .and(ElementMatchers.not(ElementMatchers.isBridge()))
+                                        .and(ElementMatchers.not(ElementMatchers.isSynthetic())))))
                 .installOn(inst);
     }
 
@@ -202,6 +217,32 @@ public final class FrameworkTransformers {
                 }
             } finally {
                 if (scope != null) scope.close();
+            }
+        }
+    }
+
+    public static final class LambdaRequestHandlerAdvice {
+        @Advice.OnMethodEnter
+        public static LambdaSupport.InvocationState onEnter(@Advice.This Object handler,
+                                                            @Advice.Argument(0) Object event) {
+            return LambdaSupport.handleEnter(handler, event);
+        }
+
+        @Advice.OnMethodExit(onThrowable = Throwable.class)
+        public static void onExit(@Advice.Enter LambdaSupport.InvocationState state,
+                                  @Advice.Origin Method method,
+                                  @Advice.Return(readOnly = false, typing = Assigner.Typing.DYNAMIC) Object result,
+                                  @Advice.Thrown(readOnly = false) Throwable thrown) {
+            if (state == null) return;
+            boolean[] clearThrown = new boolean[]{false};
+            result = LambdaSupport.handleExit(
+                    state,
+                    method != null ? method.getReturnType() : Object.class,
+                    result,
+                    thrown,
+                    clearThrown);
+            if (clearThrown[0]) {
+                thrown = null;
             }
         }
     }

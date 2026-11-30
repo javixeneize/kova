@@ -2,6 +2,7 @@ package io.kova.agent;
 
 import io.kova.agent.frameworks.FrameworkTransformers;
 import io.kova.agent.sinks.SinkTransformers;
+import io.kova.agent.telemetry.SnapStartSupport;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.ClassFileLocator;
@@ -31,6 +32,7 @@ public final class BootstrapInstaller {
             }
             FrameworkTransformers.install(inst);
             SinkTransformers.install(inst);
+            SnapStartSupport.install();
             if (!cfg.quiet) {
                 Log.info("Kova Java agent v" + Identity.AGENT_VERSION
                         + " active (mode=" + cfg.mode + ", service=" + RuntimeEngine.serviceName() + ")");
