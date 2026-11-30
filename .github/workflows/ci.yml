@@ -181,6 +181,34 @@ jobs:
       - name: Run Java AWS Lambda RequestHandler -javaagent E2E
         run: python3 agents/java/verify-lambda-e2e.py
 
+  # 6b. Go agent tests, 104 conformance vectors, -toolexec & net/http + Gin + Lambda E2E across Go 1.22 & 1.23.
+  go-agent:
+    name: Go agent (Go ${{ matrix.go-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ["1.22", "1.23"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+      - name: Verify zero third-party runtime dependencies in agents/go/go.mod
+        run: |
+          if grep -qE '^\s*require\b' agents/go/go.mod; then
+            echo "ERROR: agents/go/go.mod must stay stdlib-only with zero external dependencies"
+            cat agents/go/go.mod
+            exit 1
+          fi
+      - name: Vet and run Go agent tests + 104 shared conformance vectors under -race
+        working-directory: agents/go
+        run: |
+          go vet ./...
+          go test -race -v ./...
+      - name: Run Go E2E verification (net/http, Gin, AWS Lambda Go & SARIF 2.1.0)
+        run: python3 agents/go/examples/verify-e2e.py
+
   # 7. Serverless Lambda Layer packaging & E2E across Python, Node.js, and Java.
   serverless-layers:
     name: Serverless Lambda Layers E2E (Python + Node + Java)
@@ -230,6 +258,7 @@ jobs:
               "docs/agent.md",
               "docs/agent-node.md",
               "docs/agent-java.md",
+              "docs/agent-go.md",
               "docs/conformance.md",
               "docs/dashboard.md",
               "docs/how-it-works.md",

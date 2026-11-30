@@ -254,7 +254,6 @@ The Java agent passes **100%** of applicable shared conformance vectors in
   propagate context via `ContextHolder.capture().wrap(...)`.
 - **Stored & DOM XSS**: Out of scope for a single-request backend agent (covers backend & server-side
   rendered responses, not browser client-side SPA/DOM code).
-- **Serverless / AWS Lambda**: Native `RequestHandler` adapters, Lambda Layers, SnapStart checkpoint
-  hooks, and freeze-safe synchronous flushing are planned in Phase 4 (`#27`–`#30`). Today, Lambda
-  functions only trigger Kova when wrapped behind a Servlet adapter (e.g. `aws-serverless-java-container`
-  or AWS Lambda Web Adapter), without guaranteed flush before container freeze.
+- **Serverless / AWS Lambda**: Native `RequestHandler` ByteBuddy instrumentation, CRaC/SnapStart
+  checkpoint hooks, Lambda Layers, and freeze-safe flush are built in — see
+  [docs/serverless.md](serverless.md).

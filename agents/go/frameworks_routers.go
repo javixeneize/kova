@@ -199,7 +199,8 @@ func HandleGinContext(c any) {
 		return
 	}
 
-	// If already wrapped by WrapGin, upgrade framework/route/params on the existing RequestContext.
+	// If already wrapped by WrapGin, upgrade framework/route/params on the existing RequestContext
+	// and also recover BlockedError inside gin.Recovery() so Gin does not turn 403 blocks into 500.
 	if existing := FromContext(req.Context()); existing != nil {
 		existing.SetFramework("gin")
 		if fp := invokeStringMethod(c, "FullPath"); fp != "" {
@@ -208,6 +209,17 @@ func HandleGinContext(c any) {
 		if params := extractGinParams(elem); len(params) > 0 {
 			existing.AddSources(SourcesFromParams(params))
 		}
+		defer func() {
+			if rec := recover(); rec != nil {
+				if err, ok := rec.(error); ok {
+					if _, blocked := IsBlocked(err); blocked {
+						abortGinBlocked(c, elem, req.Method)
+						return
+					}
+				}
+				panic(rec)
+			}
+		}()
 		invokeZeroArgMethod(c, "Next")
 		return
 	}

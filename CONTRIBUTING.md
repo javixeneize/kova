@@ -4,7 +4,7 @@ Thanks for helping improve **Kova**! Whether you are fixing a detection edge cas
 
 ## Design Principles
 
-1. **Zero code changes first** — users attach Kova via CLI wrappers, `PYTHONPATH`, `NODE_OPTIONS`, or `-javaagent`.
+1. **Zero code changes first** — users attach Kova via CLI wrappers, `PYTHONPATH`, `NODE_OPTIONS`, `-javaagent`, or `kova-go build` (`-toolexec`).
 2. **Fail-open safety** — an agent bug must never crash or corrupt application traffic.
 3. **One collector, one protocol** — every language agent speaks [`spec/`](spec) and streams to the same `kova-server`.
 4. **Shared conformance bar** — detection changes should be backed by cross-language vectors in [`spec/vectors/`](spec/vectors) (see [docs/conformance.md](docs/conformance.md)).
@@ -16,7 +16,8 @@ kova/
 ├── iast_agent/        Python IAST + RASP agent (zero third-party dependencies)
 ├── agents/
 │   ├── node/          Node.js / TypeScript IAST + RASP agent (@kova/agent)
-│   └── java/          Java / JVM IAST + RASP agent (shaded kova-agent.jar + Spring Boot 3 demo)
+│   ├── java/          Java / JVM IAST + RASP agent (shaded kova-agent.jar + Spring Boot 3 demo)
+│   └── go/            Go IAST + RASP agent (zero-dep runtime SDK, kova-go -toolexec CLI & demos)
 ├── serverless/        Lambda Layer packager, SAM/Terraform/CDK templates & Layer E2E script
 ├── iast_server/       Collector & dashboard server (Flask + SQLite + pre-built static/)
 ├── dashboard/         Dashboard source (Vue 3, Vite, Tailwind CSS)
@@ -26,7 +27,7 @@ kova/
 └── examples/          Helper script for driving the iast-demo Flask app
 ```
 
-The CLI commands are `kova`, `kova-node`, and `kova-server`; the Python packages keep their module names `iast_agent` and `iast_server`.
+The CLI commands are `kova`, `kova-node`, `kova-go`, and `kova-server`; the Python packages keep their module names `iast_agent` and `iast_server`.
 
 ## Local Development Setup
 
@@ -54,6 +55,16 @@ npm test
 mvn -B -f agents/java/pom.xml package
 mvn -B -f agents/java/examples/spring-boot-demo/pom.xml package -DskipTests
 python3 agents/java/examples/spring-boot-demo/verify-e2e.py
+```
+
+### Go agent (`Go 1.22+`)
+
+```sh
+cd agents/go
+go vet ./...
+go test -race -v ./...
+cd ../..
+python3 agents/go/examples/verify-e2e.py
 ```
 
 ### Dashboard (`Node.js 22+`)
