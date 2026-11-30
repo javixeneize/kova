@@ -22,6 +22,7 @@
 </p>
 
 <p align="center">
+  <a href="#iast-vs-rasp">IAST vs RASP</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#attach-agent">Attach to your app</a> ·
   <a href="#dashboard">Dashboard</a> ·
@@ -56,6 +57,44 @@ A self-contained collector and dashboard bring it all together: every app, its o
 - 🧹 **Numbers you can trust.** A vulnerability counts once (with its attacks folded in), attacks keep a 30-day history, and triage decisions on code apply consistently to its attacks.
 - 🔒 **Safe by design.** Sensitive headers, cookies, password/token parameters, and inline `Bearer`/`Basic` tokens are scrubbed before leaving the process; agent errors never crash your app.
 
+<a id="iast-vs-rasp"></a>
+## ⚖️ Vulnerabilities (IAST) vs. Attacks (RASP)
+
+Kova covers two distinct jobs using the same in-process agent, and the dashboard separates them into
+its **Vulnerabilities** and **Attacks** views.
+
+### 🔍 Vulnerabilities — IAST (finding flaws in your code)
+
+- **What it detects:** unsafe data flows where request input reaches a dangerous sink without proper
+  parameterization or validation (for example, `GET /users?name=alice` concatenated into an SQL string,
+  or a cookie set without `HttpOnly`). You do **not** need attack payloads — normal browsing or your
+  existing integration tests are enough.
+- **Where to use it:** local development, QA, staging, and CI pipelines (with SARIF 2.1.0 and
+  `--fail-on`).
+- **In the dashboard:** the **Vulnerabilities** tab shows one folded row per code flaw (even if both
+  benign and malicious requests hit it), with remediation guides, triage (*Open / Fixed / False
+  positive / Accepted risk*), endpoint coverage, and the attack-surface map.
+- **Zero disruption:** benign traffic and posture findings (`weak-hash`, `insecure-cookie`,
+  `vulnerable` code paths) are **never blocked**, even in `block` mode.
+
+### 🛡️ Attacks — RASP (detecting & stopping exploits at runtime)
+
+- **What it detects:** requests carrying an **active exploit payload** that alters syntax or target
+  (`' OR '1'='1`, `../../etc/passwd`, `;id`, SSRF to cloud metadata IPs, SpEL/SSTI, reflected XSS,
+  off-site open redirects).
+- **Agent modes (`IAST_MODE`):**
+
+| Mode | What the agent does on an exploit | HTTP response | Dashboard (**Attacks** tab) |
+|---|---|---|---|
+| `IAST_MODE=report` *(default)* | Observes and reports only — does **not** alter execution | App's normal response (`200`/`302`/…) | Recorded as **Exploited** (got through) |
+| `IAST_MODE=block` *(RASP)* | Aborts the dangerous call **before** it executes | `403 Forbidden by Kova RASP` | Recorded in green as **Blocked** |
+
+- **Operational notes:**
+  - Agents read `IAST_MODE` at startup — restart your app process after switching between `report` and
+    `block`.
+  - If an attack previously ran under `report` mode and is later blocked under `block` mode, Kova
+    keeps both counts so you see how many attempts got through versus how many were stopped.
+
 <a id="quick-start"></a>
 ## ⚡ Quick start
 
@@ -63,7 +102,7 @@ Two minutes, from this repository (requires **Python 3.9+**):
 
 ```sh
 pip install -e ".[server]"     # 1. install Kova (agent + collector)
-kova-server                    # 2. start the collector and dashboard on http://localhost:8800
+kova-server                    # 2. start the collector on http://localhost:8800 (persists to ./iast.db)
 ```
 
 **3.** Run a demo app under the agent. It sends two requests: one picks a harmless filename, the other tries path traversal:
