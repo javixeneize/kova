@@ -98,7 +98,9 @@ export IAST_MODE="report"                       # "report" (IAST) or "block" (IA
 # export IAST_ENABLED="0"                       # instant kill-switch without redeploying
 ```
 
-> **Scope & Roadmap:** Kova instruments backend services and server-side SSR/BFF layers (client-side browser DOM/SPA is out of scope). **Serverless / AWS Lambda & Cloud Functions** (Phase 3) and **Go** (Phase 4) are tracked in the **[Roadmap (#16)](https://github.com/javixeneize/kova/issues/16)**.
+> **Serverless / AWS Lambda?** Attach Kova's zero-dependency Lambda Layers (Python, Node.js, Java + SnapStart) or run on Cloud Run / Cloud Functions with automatic freeze-safe flush: **[Serverless & AWS Lambda guide →](docs/serverless.md)**.
+>
+> **Scope & Roadmap:** Kova instruments backend services, server-side SSR/BFF layers, and FaaS handlers (client-side browser DOM/SPA is out of scope). **Go** (Phase 4) is tracked in the **[Roadmap (#16)](https://github.com/javixeneize/kova/issues/16)**.
 
 <a id="dashboard"></a>
 ## 🖼️ Dashboard
@@ -143,6 +145,7 @@ See the full rule matrix in **[docs/agent.md#what-it-detects](docs/agent.md#what
 | ☕ [Java / JVM agent](docs/agent-java.md) | `JAVA_TOOL_OPTIONS`, `-javaagent`, Spring Boot / WebFlux / Servlet, Maven/Gradle, Docker/K8s, CI |
 | 🟩 [Node.js / TS agent](docs/agent-node.md) | `NODE_OPTIONS` (CJS & ESM), `kova-node`, Express/Fastify/Koa/NestJS, source maps, Docker/K8s, CI |
 | 🐍 [Python agent](docs/agent.md) | `PYTHONPATH`, `kova` CLI, Flask/FastAPI/Django/WSGI, 16-rule matrix, Docker/K8s, CI |
+| ⚡ [Serverless & AWS Lambda](docs/serverless.md) | Lambda Layers (Python, Node.js, Java + SnapStart), API Gateway v1/v2, ALB, Cloud Run, SAM/Terraform/CDK |
 | 📊 [Collector & dashboard](docs/dashboard.md) | `kova-server`, persistence (`iast.db`), auth & reverse proxy, views, exports, REST/SSE API |
 | 🧪 [Testing & demos](docs/testing.md) | End-to-end Java, Node.js, and Python demos, live `curl` commands, and test suites |
 | 🛰️ [Agent protocol](docs/protocol.md) | Language-agnostic telemetry API & JSON Schemas (`spec/protocol/`) |
