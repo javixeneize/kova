@@ -200,7 +200,8 @@ The Node.js agent honors the exact same `IAST_*` environment variables as the Py
 
 - **Web frameworks**: Express (v4 & v5, including nested `Router` mounts and `multer` file uploads),
   Fastify (`onRoute`, `onRequest`, `preHandler`, `onSend`, `setErrorHandler`), Koa + `@koa/router` /
-  `koa-router`, NestJS (Express & Fastify adapters), and raw `node:http` / `node:https`.
+  `koa-router`, NestJS (Express & Fastify adapters), raw `node:http` / `node:https`, and native
+  **AWS Lambda** HTTP triggers (API Gateway v1/v2, ALB, Function URLs — see [docs/serverless.md](serverless.md)).
 - **SQL databases & ORMs**: `pg`, `mysql2` (callback & `/promise`), `sqlite3`, `better-sqlite3`,
   `mssql`, `sequelize`, `typeorm`, and `@prisma/client` raw queries (`$queryRawUnsafe`, `$executeRawUnsafe`).
 - **NoSQL, LDAP & XML**: `mongodb`, `mongoose`, `ldapjs`, `ldapts`, `libxmljs`/`libxmljs2`,

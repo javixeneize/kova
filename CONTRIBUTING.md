@@ -17,6 +17,7 @@ kova/
 ├── agents/
 │   ├── node/          Node.js / TypeScript IAST + RASP agent (@kova/agent)
 │   └── java/          Java / JVM IAST + RASP agent (shaded kova-agent.jar + Spring Boot 3 demo)
+├── serverless/        Lambda Layer packager, SAM/Terraform/CDK templates & Layer E2E script
 ├── iast_server/       Collector & dashboard server (Flask + SQLite + pre-built static/)
 ├── dashboard/         Dashboard source (Vue 3, Vite, Tailwind CSS)
 ├── spec/              Language-agnostic protocol JSON Schemas & shared conformance test vectors

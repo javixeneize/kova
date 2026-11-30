@@ -213,7 +213,8 @@ Launcher flags populate these environment variables; when running without `kova`
 ## 🧩 What it covers
 
 - **Web frameworks**: Flask, Django (WSGI and ASGI), Starlette and FastAPI (plus route discovery and
-  per-route request counting), and any WSGI app via `IastMiddleware`.
+  per-route request counting), any WSGI app via `IastMiddleware`, and native **AWS Lambda** HTTP triggers
+  (API Gateway v1/v2, ALB, Function URLs — see [docs/serverless.md](serverless.md)).
 - **SQL databases**: `sqlite3`; PostgreSQL via `psycopg` (v3), `psycopg2`, and `asyncpg`;
   MySQL/MariaDB via `PyMySQL`, `mysqlclient`, `mysql-connector-python`, and `aiomysql`; plus ORMs
   running on top of them (SQLAlchemy, Django ORM, etc.).

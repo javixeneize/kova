@@ -1,0 +1,120 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Zero-code Kova IAST + RASP attachment for Python, Node.js, and Java (with SnapStart)
+  AWS Lambda functions behind HTTP API (API Gateway v2).
+  Build the Layer ZIPs first: python3 serverless/build-layers.py --runtime all
+
+Parameters:
+  KovaCollectorUrl:
+    Type: String
+    Description: Reachable URL of kova-server (e.g. https://kova.internal.example.com)
+  KovaToken:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Optional Bearer token configured on kova-server (--token / IAST_SERVER_TOKEN)
+  KovaMode:
+    Type: String
+    Default: report
+    AllowedValues: [report, block]
+    Description: report (IAST only) or block (IAST + RASP HTTP 403 blocking)
+
+Globals:
+  Function:
+    Timeout: 15
+    MemorySize: 512
+    Environment:
+      Variables:
+        IAST_COLLECTOR: !Ref KovaCollectorUrl
+        IAST_TOKEN: !Ref KovaToken
+        IAST_MODE: !Ref KovaMode
+        IAST_OUTPUT: /dev/null
+        IAST_FLUSH_TIMEOUT_MS: "1500"
+
+Resources:
+  # --- Reusable Kova Lambda Layers ---
+  KovaPythonLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: kova-python-agent
+      Description: Kova Python IAST + RASP agent (zero runtime dependencies)
+      ContentUri: ../../../dist/layers/kova-python-layer.zip
+      CompatibleRuntimes: [python3.11, python3.12, python3.13]
+
+  KovaNodeLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: kova-nodejs-agent
+      Description: Kova Node.js IAST + RASP agent (zero runtime dependencies)
+      ContentUri: ../../../dist/layers/kova-nodejs-layer.zip
+      CompatibleRuntimes: [nodejs20.x, nodejs22.x]
+
+  KovaJavaLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: kova-java-agent
+      Description: Kova Java -javaagent shaded JAR (ByteBuddy + SnapStart/CRaC)
+      ContentUri: ../../../dist/layers/kova-java-layer.zip
+      CompatibleRuntimes: [java17, java21]
+
+  # --- Example Functions (Zero Code Changes) ---
+  OrdersPythonFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: orders-python-api
+      Runtime: python3.12
+      Handler: app.handler
+      CodeUri: ./python-app/
+      Layers:
+        - !Ref KovaPythonLayer
+      Environment:
+        Variables:
+          AWS_LAMBDA_EXEC_WRAPPER: /opt/kova-lambda-wrapper
+      Events:
+        GetOrder:
+          Type: HttpApi
+          Properties:
+            Path: /orders/{id}
+            Method: GET
+
+  CatalogNodeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: catalog-node-api
+      Runtime: nodejs22.x
+      Handler: index.handler
+      CodeUri: ./node-app/
+      Layers:
+        - !Ref KovaNodeLayer
+      Environment:
+        Variables:
+          AWS_LAMBDA_EXEC_WRAPPER: /opt/kova-lambda-wrapper
+      Events:
+        SearchCatalog:
+          Type: HttpApi
+          Properties:
+            Path: /catalog/{category}
+            Method: GET
+
+  PaymentsJavaFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: payments-java-api
+      Runtime: java21
+      Handler: com.example.PaymentsHandler::handleRequest
+      CodeUri: ./java-app/target/payments-lambda.jar
+      AutoPublishAlias: live
+      SnapStart:
+        ApplyOn: PublishedVersions
+      Layers:
+        - !Ref KovaJavaLayer
+      Environment:
+        Variables:
+          JAVA_TOOL_OPTIONS: "-javaagent:/opt/kova/kova-agent.jar"
+      Events:
+        GetPayment:
+          Type: HttpApi
+          Properties:
+            Path: /payments/{id}
+            Method: GET

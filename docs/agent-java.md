@@ -207,7 +207,8 @@ jobs:
 - **Web frameworks**: Jakarta Servlet (`jakarta.servlet`) & Javax Servlet (`javax.servlet`) across
   Tomcat, Jetty, and Undertow; Spring Boot / Spring MVC (`DispatcherServlet`,
   `RequestMappingHandlerMapping` startup route discovery with `{id}` templates); Spring WebFlux
-  (`WebHandler`); plus JAX-RS (`@Path`) and Micronaut (`@Controller`) route discovery.
+  (`WebHandler`); JAX-RS (`@Path`) and Micronaut (`@Controller`) route discovery; plus native
+  **AWS Lambda** `RequestHandler` & SnapStart/CRaC (see [docs/serverless.md](serverless.md)).
 - **SQL & JPA**: `java.sql.Statement` (`execute*`), `java.sql.Connection.prepareStatement`,
   Spring `JdbcTemplate`, JPA/Hibernate `EntityManager` (`createQuery`/`createNativeQuery`).
 - **Commands, files & SSRF**: `java.lang.ProcessBuilder.start` (including `sh -c` / `cmd /c`),
