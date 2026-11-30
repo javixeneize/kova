@@ -237,9 +237,16 @@ public final class ServletSupport {
      */
     public static void writeBlockedResponse(Object httpReq, Object httpRes) {
         if (httpRes == null) return;
+        RequestContext ctx = ContextHolder.current();
+        if (ctx != null && Boolean.TRUE.equals(ctx.getNotes().get("_blockedWritten"))) {
+            return;
+        }
         try {
             Object committed = invoke(httpRes, "isCommitted", null, null);
             if (!Boolean.TRUE.equals(committed)) {
+                if (ctx != null) {
+                    ctx.getNotes().put("_blockedWritten", Boolean.TRUE);
+                }
                 invoke(httpRes, "resetBuffer", null, null);
                 invoke(httpRes, "setStatus", new Class<?>[]{int.class}, new Object[]{403});
                 invoke(httpRes, "setContentType", new Class<?>[]{String.class}, new Object[]{"text/plain; charset=utf-8"});

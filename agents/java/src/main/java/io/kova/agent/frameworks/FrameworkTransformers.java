@@ -1,10 +1,11 @@
 package io.kova.agent.frameworks;
 
-import io.kova.agent.KovaAgent;
+import io.kova.agent.BootstrapInstaller;
 import io.kova.agent.KovaBlockedException;
 import io.kova.agent.context.ContextHolder;
 import io.kova.agent.context.RequestContext;
 import net.bytebuddy.asm.Advice;
+import net.bytebuddy.dynamic.ClassFileLocator;
 import net.bytebuddy.matcher.ElementMatchers;
 
 import java.lang.instrument.Instrumentation;
@@ -18,53 +19,59 @@ public final class FrameworkTransformers {
 
     public static void install(Instrumentation inst) {
         if (inst == null) return;
+        ClassFileLocator locator = BootstrapInstaller.adviceLocator();
 
         // 1. Jakarta & Javax HttpServlet.service(HttpServletRequest, HttpServletResponse)
-        KovaAgent.baseAgentBuilder()
+        BootstrapInstaller.baseAgentBuilder()
                 .type(ElementMatchers.hasSuperType(
                         ElementMatchers.named("jakarta.servlet.http.HttpServlet")
-                                .or(ElementMatchers.named("javax.servlet.http.HttpServlet"))))
+                                .or(ElementMatchers.named("javax.servlet.http.HttpServlet")))
+                        .and(ElementMatchers.not(ElementMatchers.isInterface())))
                 .transform((builder, td, cl, mod, pd) -> builder
-                        .visit(Advice.to(HttpServletServiceAdvice.class)
+                        .visit(Advice.to(HttpServletServiceAdvice.class, locator)
                                 .on(ElementMatchers.named("service")
                                         .and(ElementMatchers.takesArguments(2)))))
                 .installOn(inst);
 
         // 2. HttpServletResponse redirect & cookie hooks
-        KovaAgent.baseAgentBuilder()
+        BootstrapInstaller.baseAgentBuilder()
                 .type(ElementMatchers.hasSuperType(
                         ElementMatchers.named("jakarta.servlet.http.HttpServletResponse")
-                                .or(ElementMatchers.named("javax.servlet.http.HttpServletResponse"))))
+                                .or(ElementMatchers.named("javax.servlet.http.HttpServletResponse")))
+                        .and(ElementMatchers.not(ElementMatchers.isInterface())))
                 .transform((builder, td, cl, mod, pd) -> builder
-                        .visit(Advice.to(SendRedirectAdvice.class)
+                        .visit(Advice.to(SendRedirectAdvice.class, locator)
                                 .on(ElementMatchers.named("sendRedirect").and(ElementMatchers.takesArguments(String.class))))
-                        .visit(Advice.to(ResponseHeaderAdvice.class)
+                        .visit(Advice.to(ResponseHeaderAdvice.class, locator)
                                 .on(ElementMatchers.namedOneOf("addHeader", "setHeader")
                                         .and(ElementMatchers.takesArguments(String.class, String.class))))
-                        .visit(Advice.to(AddCookieAdvice.class)
+                        .visit(Advice.to(AddCookieAdvice.class, locator)
                                 .on(ElementMatchers.named("addCookie").and(ElementMatchers.takesArguments(1)))))
                 .installOn(inst);
 
         // 3. Spring MVC DispatcherServlet & RequestMappingHandlerMapping
-        KovaAgent.baseAgentBuilder()
+        BootstrapInstaller.baseAgentBuilder()
                 .type(ElementMatchers.named("org.springframework.web.servlet.DispatcherServlet"))
                 .transform((builder, td, cl, mod, pd) -> builder
-                        .visit(Advice.to(SpringDispatchAdvice.class)
-                                .on(ElementMatchers.named("doDispatch").and(ElementMatchers.takesArguments(2)))))
+                        .visit(Advice.to(SpringDispatchAdvice.class, locator)
+                                .on(ElementMatchers.named("doDispatch").and(ElementMatchers.takesArguments(2))))
+                        .visit(Advice.to(SpringProcessHandlerExceptionAdvice.class, locator)
+                                .on(ElementMatchers.named("processHandlerException").and(ElementMatchers.takesArguments(4)))))
                 .installOn(inst);
 
-        KovaAgent.baseAgentBuilder()
+        BootstrapInstaller.baseAgentBuilder()
                 .type(ElementMatchers.named("org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping"))
                 .transform((builder, td, cl, mod, pd) -> builder
-                        .visit(Advice.to(SpringRoutesAdvice.class)
+                        .visit(Advice.to(SpringRoutesAdvice.class, locator)
                                 .on(ElementMatchers.named("afterPropertiesSet").and(ElementMatchers.takesArguments(0)))))
                 .installOn(inst);
 
         // 4. Spring WebFlux WebHandler.handle(ServerWebExchange)
-        KovaAgent.baseAgentBuilder()
-                .type(ElementMatchers.hasSuperType(ElementMatchers.named("org.springframework.web.server.WebHandler")))
+        BootstrapInstaller.baseAgentBuilder()
+                .type(ElementMatchers.hasSuperType(ElementMatchers.named("org.springframework.web.server.WebHandler"))
+                        .and(ElementMatchers.not(ElementMatchers.isInterface())))
                 .transform((builder, td, cl, mod, pd) -> builder
-                        .visit(Advice.to(WebFluxHandleAdvice.class)
+                        .visit(Advice.to(WebFluxHandleAdvice.class, locator)
                                 .on(ElementMatchers.named("handle").and(ElementMatchers.takesArguments(1)))))
                 .installOn(inst);
     }
@@ -149,6 +156,21 @@ public final class FrameworkTransformers {
                 ServletSupport.writeBlockedResponse(req, res);
                 thrown = null;
             }
+        }
+    }
+
+    public static final class SpringProcessHandlerExceptionAdvice {
+        @Advice.OnMethodEnter(skipOn = Advice.OnNonDefaultValue.class)
+        public static boolean onEnter(@Advice.Argument(0) Object req,
+                                      @Advice.Argument(1) Object res,
+                                      @Advice.Argument(3) Exception ex) {
+            RequestContext ctx = ContextHolder.current();
+            if (ServletSupport.findBlockedException(ex) != null
+                    || (ctx != null && ctx.getNotes().containsKey("blocked"))) {
+                ServletSupport.writeBlockedResponse(req, res);
+                return true;
+            }
+            return false;
         }
     }
 

@@ -123,8 +123,8 @@ public final class FindingReporter {
         String line = Json.stringify(finding) + "\n";
         synchronized (LOCK) {
             try {
-                Path p = Paths.get(outputPath);
-                if (p.getParent() != null) {
+                Path p = Paths.get(outputPath).toAbsolutePath();
+                if (p.getParent() != null && !Files.isDirectory(p.getParent())) {
                     Files.createDirectories(p.getParent());
                 }
                 Files.writeString(p, line, StandardCharsets.UTF_8,

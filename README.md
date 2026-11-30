@@ -13,6 +13,7 @@
   <a href="https://github.com/javixeneize/kova/actions/workflows/ci.yml"><img src="https://github.com/javixeneize/kova/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white" alt="Python 3.9+">
   <img src="https://img.shields.io/badge/node.js-18%2B-339933?logo=nodedotjs&logoColor=white" alt="Node.js 18+">
+  <img src="https://img.shields.io/badge/java-11%2B-ed8b00?logo=openjdk&logoColor=white" alt="Java 11+">
   <img src="https://img.shields.io/badge/mode-IAST%20%2B%20RASP-4f3fe8" alt="IAST + RASP">
   <img src="https://img.shields.io/badge/rules-16%2B%20OWASP%20classes-be123c" alt="16+ vulnerability classes">
   <img src="https://img.shields.io/badge/export-SARIF%202.1.0%20%7C%20CSV%20%7C%20JSON-047857" alt="SARIF CSV JSON">
@@ -159,6 +160,7 @@ Kova's collector API is language-agnostic — all agents stream findings, routes
 |---|---|---|
 | 🐍 **[Python](docs/agent.md)** (`iast_agent/`) | `kova -- python app.py` or `PYTHONPATH=...` | Flask, Django (WSGI & ASGI), FastAPI, Starlette, WSGI · `sqlite3`, `psycopg`, `psycopg2`, `asyncpg`, `PyMySQL`, `mysqlclient`, `mysql-connector-python`, `aiomysql`, `pymongo`, `ldap3`, `requests`/`httpx`/`aiohttp`, `lxml`/`xml.sax`, `Jinja2`, `pickle`, `PyYAML` |
 | 🟩 **[Node.js / TypeScript](docs/agent-node.md)** (`agents/node/`) | `kova-node -- node server.js` or `NODE_OPTIONS="--require @kova/agent/register"` | Express (v4/v5), Fastify, Koa (`@koa/router`), NestJS, `node:http`/`https` · `pg`, `mysql2`, `sqlite3`, `better-sqlite3`, `mssql`, Sequelize, TypeORM, Prisma raw, `mongodb`, Mongoose, `ldapjs`, `child_process`, `fs`, `fetch`/`axios`/`got`, `vm`, `ejs`/`pug`/`handlebars`/`nunjucks`, `js-yaml`, `lodash` (+ Prototype Pollution) |
+| ☕ **[Java / JVM](docs/agent-java.md)** (`agents/java/`) | `java -javaagent:kova-agent.jar -jar app.jar` or `JAVA_TOOL_OPTIONS` | Spring Boot / MVC, Spring WebFlux, Jakarta & Javax Servlet (Tomcat/Jetty/Undertow), JAX-RS, Micronaut · JDBC, `JdbcTemplate`, JPA/Hibernate, `ProcessBuilder`, `Files`, `HttpClient`, `ObjectInputStream`, SnakeYAML, JNDI/LDAP, SpEL, XXE, `MessageDigest` |
 
 <a id="docs"></a>
 ## 📚 Docs
@@ -168,6 +170,7 @@ Kova's collector API is language-agnostic — all agents stream findings, routes
 | 🧠 [How it works](docs/how-it-works.md) | Architecture, request context, sink analysis, vulnerability vs. attack counting, triage lifecycle, and route coverage |
 | 🐍 [The Python agent](docs/agent.md) | Every startup mode (CLI, Docker, Kubernetes, CI/GitHub Actions, WSGI), settings, supported libraries, 16-rule matrix, and known limits |
 | 🟩 [The Node.js agent](docs/agent-node.md) | `kova-node`, `NODE_OPTIONS` (CJS & ESM), Docker/Kubernetes, Express/Fastify/Koa/NestJS coverage, Prototype Pollution, and GitHub Actions SARIF |
+| ☕ [The Java agent](docs/agent-java.md) | `-javaagent`, `JAVA_TOOL_OPTIONS`, Docker/Kubernetes, Maven/Gradle, Spring Boot/Servlet/WebFlux coverage, JNDI/SpEL/deserialization, and GitHub Actions SARIF |
 | 📊 [The collector & dashboard](docs/dashboard.md) | Running `kova-server`, reverse-proxy & security hardening, every dashboard view, export formats, and complete REST/SSE API reference |
 | 🧪 [Testing & demos](docs/testing.md) | Hands-on demo apps for every rule, live `curl` walkthroughs, running the test suite, and troubleshooting |
 | 🛰️ [The agent protocol](docs/protocol.md) | How every agent, in any language, reports findings, routes and request counts to the collector, with JSON Schemas |
@@ -183,7 +186,8 @@ kova/
 │   ├── sinks/         Runtime hooks on dangerous calls (DB, HTTP, files, commands, XML, deserialize, templates, hashes)
 │   └── frameworks/    Flask, Django, Starlette/FastAPI integrations & body/response helpers
 ├── agents/
-│   └── node/          Node.js / TypeScript IAST + RASP agent (@kova/agent, zero runtime dependencies)
+│   ├── node/          Node.js / TypeScript IAST + RASP agent (@kova/agent, zero runtime dependencies)
+│   └── java/          Java / JVM IAST + RASP agent (shaded kova-agent.jar + Spring Boot 3 demo)
 ├── iast_server/       Collector & dashboard server (Flask + SQLite)
 │   └── static/        Pre-built dashboard bundle (runs without Node)
 ├── dashboard/         Dashboard source (Vue 3, Vite, Tailwind CSS)

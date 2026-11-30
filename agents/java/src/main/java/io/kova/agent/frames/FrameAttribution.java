@@ -23,7 +23,7 @@ public final class FrameAttribution {
             "org.springframework.", "jakarta.", "org.apache.", "io.netty.", "reactor.",
             "com.fasterxml.", "org.hibernate.", "org.eclipse.jetty.", "io.undertow.",
             "org.glassfish.", "io.micronaut.", "io.quarkus.", "org.jboss.",
-            "com.zaxxer.", "org.postgresql.", "com.mysql.", "org.mariadb.", "org.sqlite.",
+            "com.zaxxer.", "org.postgresql.", "com.mysql.", "org.mariadb.", "org.sqlite.", "org.h2.",
             "com.mongodb.", "okhttp3.", "org.yaml.", "freemarker.", "org.thymeleaf.",
             "net.bytebuddy.", "org.junit.", "org.opentest4j.", "org.gradle.", "org.codehaus."
     };

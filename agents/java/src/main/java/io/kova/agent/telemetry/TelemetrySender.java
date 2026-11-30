@@ -5,13 +5,14 @@ import io.kova.agent.Log;
 import io.kova.agent.context.ContextHolder;
 import io.kova.agent.json.Json;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,7 +20,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -28,12 +28,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Non-blocking HTTP(S) telemetry sender (http/https only, redirects NEVER followed, Bearer auth).
+ * Non-blocking HTTP(S) telemetry sender using java.base HttpURLConnection (works in bootstrap
+ * classloader across JDK 11/17/21+, redirects NEVER followed, Bearer auth).
  */
 public final class TelemetrySender {
     private static final int MAX_BATCH = 50;
     private static final int MAX_QUEUE = 1000;
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final int TIMEOUT_MS = 5000;
+    private static final int MAX_RESPONSE_BYTES = 65536;
 
     private static volatile String baseUrl = null;
     private static volatile String token = "";
@@ -42,11 +44,6 @@ public final class TelemetrySender {
     private static final BlockingQueue<Map<String, Object>> QUEUE = new LinkedBlockingQueue<>(MAX_QUEUE);
     private static final Set<Future<?>> ROUTE_FUTURES = ConcurrentHashMap.newKeySet();
     private static final AtomicBoolean WORKER_STARTED = new AtomicBoolean(false);
-
-    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .connectTimeout(TIMEOUT)
-            .build();
 
     private static final ExecutorService ROUTE_POOL = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "kova-routes");
@@ -162,7 +159,7 @@ public final class TelemetrySender {
         }
     }
 
-    public static void postHits(String service, List<Map<String, Object>> hits) throws IOException, InterruptedException {
+    public static void postHits(String service, List<Map<String, Object>> hits) throws IOException {
         String target = baseUrl;
         if (target == null || hits == null || hits.isEmpty() || hitsUnsupported) return;
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -180,29 +177,56 @@ public final class TelemetrySender {
         }
     }
 
-    public static String postJson(String targetUrl, Object payload, String overrideToken)
-            throws IOException, InterruptedException {
+    public static String postJson(String targetUrl, Object payload, String overrideToken) throws IOException {
         String validated = validateCollectorUrl(targetUrl);
-        String json = Json.stringify(payload);
-        HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(validated))
-                .timeout(TIMEOUT)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8));
+        byte[] body = Json.stringify(payload).getBytes(StandardCharsets.UTF_8);
         String secret = overrideToken != null ? overrideToken.trim() : token;
-        if (!secret.isEmpty()) {
-            req.header("Authorization", "Bearer " + secret);
-        }
 
         try (ContextHolder.Scope ignored = ContextHolder.guard()) {
-            HttpResponse<String> resp = HTTP_CLIENT.send(req.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            int code = resp.statusCode();
-            if (code >= 300 && code < 400) {
-                throw new HttpStatusException(code, "unexpected redirect (" + code + ")");
+            HttpURLConnection conn = (HttpURLConnection) new URL(validated).openConnection();
+            try {
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(TIMEOUT_MS);
+                conn.setReadTimeout(TIMEOUT_MS);
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("Content-Length", String.valueOf(body.length));
+                if (!secret.isEmpty()) {
+                    conn.setRequestProperty("Authorization", "Bearer " + secret);
+                }
+                try (OutputStream out = conn.getOutputStream()) {
+                    out.write(body);
+                }
+                int code = conn.getResponseCode();
+                InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                String respText = readBounded(in);
+                if (code >= 300 && code < 400) {
+                    throw new HttpStatusException(code, "unexpected redirect (" + code + ")");
+                }
+                if (code >= 400) {
+                    throw new HttpStatusException(code, "collector returned HTTP " + code);
+                }
+                return respText;
+            } finally {
+                conn.disconnect();
             }
-            if (code >= 400) {
-                throw new HttpStatusException(code, "collector returned HTTP " + code);
+        }
+    }
+
+    private static String readBounded(InputStream in) throws IOException {
+        if (in == null) return "";
+        try (InputStream s = in) {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] tmp = new byte[2048];
+            int total = 0;
+            int n;
+            while (total < MAX_RESPONSE_BYTES
+                    && (n = s.read(tmp, 0, Math.min(tmp.length, MAX_RESPONSE_BYTES - total))) != -1) {
+                buf.write(tmp, 0, n);
+                total += n;
             }
-            return resp.body();
+            return buf.toString(StandardCharsets.UTF_8);
         }
     }
 

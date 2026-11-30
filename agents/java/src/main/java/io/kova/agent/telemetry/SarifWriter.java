@@ -225,7 +225,7 @@ public final class SarifWriter {
 
     public static void write(List<Map<String, Object>> findings, String outputPath) throws IOException {
         Path p = Paths.get(outputPath).toAbsolutePath();
-        if (p.getParent() != null) {
+        if (p.getParent() != null && !Files.isDirectory(p.getParent())) {
             Files.createDirectories(p.getParent());
         }
         String content = Json.stringifyPretty(toSarif(findings)) + "\n";
