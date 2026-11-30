@@ -24,7 +24,7 @@ agents/node/node_modules/
 
 # Java agent build outputs
 agents/java/target/
-agents/java/*/target/
+agents/java/**/target/
 
 # Local files
 .DS_Store
