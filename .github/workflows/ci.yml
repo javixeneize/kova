@@ -140,7 +140,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
-      - name: Run Node.js agent test suite
+      - name: Verify zero runtime dependencies (core suite without node_modules)
+        working-directory: agents/node
+        run: npm run test:core
+      - name: Install Node.js agent test dependencies (Express, Fastify, Koa)
+        working-directory: agents/node
+        run: npm install --no-audit --no-fund
+      - name: Run full Node.js agent test suite
         working-directory: agents/node
         run: npm test
 

@@ -126,7 +126,8 @@ function postJson(targetUrl, payload, overrideToken = null) {
 
 function trackPromise(p, set = inFlight) {
   set.add(p);
-  p.finally(() => set.delete(p));
+  const cleanup = () => set.delete(p);
+  p.then(cleanup, cleanup);
   return p;
 }
 

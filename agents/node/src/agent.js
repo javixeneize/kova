@@ -119,6 +119,7 @@ function guarded(analyzeFn) {
     return null;
   }
   if (finding && finding.blocked) {
+    ctx.notes.blocked = finding;
     throw new KovaBlocked(finding);
   }
   return finding;
@@ -142,6 +143,7 @@ function install(overrides = {}) {
   });
   context.onRequestEnd((ctx) => coverage.record(ctx));
   hook.installHookLoader();
+  require('./frameworks').install();
 
   if (!exitSummaryHooked) {
     exitSummaryHooked = true;
