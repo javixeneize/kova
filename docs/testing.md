@@ -15,7 +15,7 @@ Three things on this page: how to **attach Kova to your own app** (Python, Node.
 <a id="attach-your-app"></a>
 ## 🔌 Attach to your own app
 
-Kova requires **zero code changes** in your application. First, start the collector and dashboard in
+Kova requires **no code changes and no changes to your start command**. Start the collector once in
 one terminal:
 
 ```sh
@@ -23,43 +23,10 @@ pip install -e ".[server]"
 kova-server                    # dashboard & collector on http://localhost:8800
 ```
 
-Then start your application through the agent matching your stack (add `--mode block` or
-`IAST_MODE=block` whenever you want confirmed exploits blocked with HTTP `403`):
-
-### 🐍 Python (Flask, FastAPI / Starlette, Django, Gunicorn)
-
-```sh
-# Local CLI wrapper (after `pip install -e .`)
-kova --collector http://localhost:8800 --service my-py-app -- \
-  python -m uvicorn main:app --port 8000
-
-# Or via environment variables (Docker / Kubernetes / Gunicorn)
-PYTHONPATH=/path/to/kova/iast_agent/bootstrap \
-IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-py-app IAST_MODE=report \
-gunicorn -w 4 app:app
-```
-
-See [docs/agent.md](agent.md) for all Python options, Django/WSGI notes, and CI SARIF setup.
-
-### 🟩 Node.js / TypeScript (Express, Fastify, Koa, NestJS, SSR servers)
-
-```sh
-# Local CLI launcher (zero runtime dependencies in agents/node/)
-node /path/to/kova/agents/node/bin/kova-node.js \
-  --collector http://localhost:8800 --service my-node-app -- node server.js
-
-# Or via NODE_OPTIONS (CommonJS — works with npm scripts, pm2, Docker, Kubernetes)
-NODE_OPTIONS="--require /path/to/kova/agents/node/register.cjs" \
-IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-node-app IAST_MODE=report \
-node server.js
-
-# Native ESM ("type": "module")
-NODE_OPTIONS="--import /path/to/kova/agents/node/register.mjs" \
-IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-node-app \
-node server.mjs
-```
-
-See [docs/agent-node.md](agent-node.md) for TypeScript source maps, Express/Fastify/Koa/NestJS details, and CI setup.
+Then set one environment variable for your stack (`JAVA_TOOL_OPTIONS`, `NODE_OPTIONS`, or `PYTHONPATH`)
+plus `IAST_COLLECTOR` / `IAST_SERVICE`, and run your app completely normally. Switch `IAST_MODE` to
+`block` whenever you want confirmed exploits blocked with HTTP `403`, or set `IAST_ENABLED=0` to
+disable Kova instantly without touching your deployment.
 
 ### ☕ Java / JVM (Spring Boot / MVC, WebFlux, Jakarta/Javax Servlet)
 
@@ -70,20 +37,56 @@ mvn -B -f /path/to/kova/agents/java/pom.xml package
 # Produces /path/to/kova/agents/java/target/kova-agent.jar
 ```
 
-Then attach it to any JVM application:
+Set `JAVA_TOOL_OPTIONS` and start your app normally:
 
 ```sh
-# Direct -javaagent
-IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-java-app IAST_MODE=report \
-java -javaagent:/path/to/kova/agents/java/target/kova-agent.jar -jar app.jar
+export JAVA_TOOL_OPTIONS="-javaagent:/path/to/kova/agents/java/target/kova-agent.jar"
+export IAST_COLLECTOR="http://localhost:8800"
+export IAST_SERVICE="myapp"
+export IAST_MODE="report"   # or "block"
 
-# Or zero-touch via JAVA_TOOL_OPTIONS (Docker / Kubernetes / systemd)
-JAVA_TOOL_OPTIONS="-javaagent:/opt/kova/kova-agent.jar" \
-IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=my-java-app IAST_MODE=block \
-java -jar app.jar
+java -jar myapp.jar         # or mvn spring-boot:run / ./gradlew bootRun / Tomcat
 ```
 
+*(Inline alternative — pass `-javaagent` **before** `-jar`: `java -javaagent:/path/to/kova-agent.jar=collector=http://localhost:8800,service=myapp -jar myapp.jar`.)*
+
 See [docs/agent-java.md](agent-java.md) for Maven/Gradle integration, Spring Boot/WebFlux notes, and CI setup.
+
+### 🟩 Node.js / TypeScript (Express, Fastify, Koa, NestJS, SSR servers)
+
+Set `NODE_OPTIONS` pointing at `agents/node/` (zero runtime dependencies) and start your app with
+`npm`, `yarn`, `pnpm`, `node`, `pm2`, or `tsx`:
+
+```sh
+# CommonJS (for native ESM use: --import /path/to/kova/agents/node/register.mjs)
+export NODE_OPTIONS="--require /path/to/kova/agents/node/register.cjs"
+export IAST_COLLECTOR="http://localhost:8800"
+export IAST_SERVICE="myapp"
+export IAST_MODE="report"   # or "block"
+
+npm start                   # or yarn start / pnpm start / node server.js
+```
+
+*(Flag / CI alternative: `node --require /path/to/kova/agents/node/register.cjs server.js`, or `node /path/to/kova/agents/node/bin/kova-node.js --fail-on high --sarif kova.sarif -- node server.js`.)*
+
+See [docs/agent-node.md](agent-node.md) for TypeScript source maps, Express/Fastify/Koa/NestJS details, and CI setup.
+
+### 🐍 Python (Flask, FastAPI / Starlette, Django, Gunicorn)
+
+Set `PYTHONPATH` so Python loads Kova automatically via `sitecustomize.py`, then start your app normally:
+
+```sh
+export PYTHONPATH="/path/to/kova/iast_agent/bootstrap"
+export IAST_COLLECTOR="http://localhost:8800"
+export IAST_SERVICE="myapp"
+export IAST_MODE="report"   # or "block"
+
+gunicorn -w 4 app:app       # or python app.py / uvicorn main:app / python manage.py runserver
+```
+
+*(Optional CLI wrapper for local runs or CI with `--fail-on` and SARIF export, after `pip install -e .`: `kova --collector http://localhost:8800 --service myapp -- python -m uvicorn main:app --port 8000`.)*
+
+See [docs/agent.md](agent.md) for all Python options, Django/WSGI notes, and CI SARIF setup.
 
 > **Scope note:** Kova instruments backend services and **server-side SSR / BFF layers** (including
 > Express, Fastify, Spring Boot, Django, FastAPI, and Next.js/Nuxt server routes). Client-side

@@ -28,27 +28,34 @@ mvn -f agents/java/pom.xml package
 # Produces shaded single JAR: agents/java/target/kova-agent.jar
 ```
 
-### Attach via `-javaagent` or `JAVA_TOOL_OPTIONS`
+### Attach via `JAVA_TOOL_OPTIONS` (recommended — zero command changes)
 
-Attach `kova-agent.jar` to any Spring Boot, Tomcat, Jetty, Undertow, Quarkus, or Micronaut JVM with
-zero code changes:
-
-```sh
-IAST_COLLECTOR=http://localhost:8800 \
-IAST_SERVICE=shop-api \
-IAST_MODE=report \
-java -javaagent:/opt/kova/kova-agent.jar -jar app.jar
-```
-
-You can also pass settings inline via `-javaagent` arguments (`key=value,...`), or inject
-automatically without changing startup scripts using `JAVA_TOOL_OPTIONS`:
+Set `JAVA_TOOL_OPTIONS` and start your Spring Boot, Tomcat, Jetty, Undertow, Quarkus, or Micronaut
+app completely normally — no changes to your startup script or `ENTRYPOINT`:
 
 ```sh
 export JAVA_TOOL_OPTIONS="-javaagent:/opt/kova/kova-agent.jar"
 export IAST_COLLECTOR="http://localhost:8800"
 export IAST_SERVICE="shop-api"
-export IAST_MODE="block"
-java -jar app.jar
+export IAST_MODE="report"   # or "block"
+
+java -jar app.jar           # or mvn spring-boot:run / ./gradlew bootRun / catalina.sh run
+```
+
+If `JAVA_TOOL_OPTIONS` is already set, append to it (`JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -javaagent:/opt/kova/kova-agent.jar"`). Set `IAST_ENABLED=0` to disable Kova without touching the deployment.
+
+### Or pass `-javaagent` directly on the command line
+
+Pass `-javaagent` **before** `-jar` (arguments placed after `-jar` are forwarded to `main()` instead of the JVM). Settings can come from `IAST_*` env vars or inline `key=value,...` agent args:
+
+```sh
+# With environment variables:
+IAST_COLLECTOR=http://localhost:8800 IAST_SERVICE=shop-api IAST_MODE=report \
+java -javaagent:/opt/kova/kova-agent.jar -jar app.jar
+
+# Or all inline in one command:
+java -javaagent:/opt/kova/kova-agent.jar=collector=http://localhost:8800,service=shop-api,mode=report \
+  -jar app.jar
 ```
 
 Try the bundled Spring Boot 3 demo right away (after starting `kova-server` on port `8800`):
