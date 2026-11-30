@@ -132,6 +132,9 @@ function wrapResponse(req, res, ctx) {
     if (ctx.notes.blocked) {
       return res;
     }
+    if (flushed || !buffering) {
+      return origWriteHead.apply(this, arguments);
+    }
     let hdrArg = headers;
     if (statusMessage && typeof statusMessage === 'object') {
       hdrArg = statusMessage;
