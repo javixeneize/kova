@@ -1,0 +1,186 @@
+package io.kova.agent.frameworks;
+
+import io.kova.agent.KovaAgent;
+import io.kova.agent.KovaBlockedException;
+import io.kova.agent.context.ContextHolder;
+import io.kova.agent.context.RequestContext;
+import net.bytebuddy.asm.Advice;
+import net.bytebuddy.matcher.ElementMatchers;
+
+import java.lang.instrument.Instrumentation;
+
+/**
+ * Installs ByteBuddy bytecode transformers for Jakarta/Javax Servlet, Spring MVC/Boot,
+ * Spring WebFlux, and startup route discovery.
+ */
+public final class FrameworkTransformers {
+    private FrameworkTransformers() {}
+
+    public static void install(Instrumentation inst) {
+        if (inst == null) return;
+
+        // 1. Jakarta & Javax HttpServlet.service(HttpServletRequest, HttpServletResponse)
+        KovaAgent.baseAgentBuilder()
+                .type(ElementMatchers.hasSuperType(
+                        ElementMatchers.named("jakarta.servlet.http.HttpServlet")
+                                .or(ElementMatchers.named("javax.servlet.http.HttpServlet"))))
+                .transform((builder, td, cl, mod, pd) -> builder
+                        .visit(Advice.to(HttpServletServiceAdvice.class)
+                                .on(ElementMatchers.named("service")
+                                        .and(ElementMatchers.takesArguments(2)))))
+                .installOn(inst);
+
+        // 2. HttpServletResponse redirect & cookie hooks
+        KovaAgent.baseAgentBuilder()
+                .type(ElementMatchers.hasSuperType(
+                        ElementMatchers.named("jakarta.servlet.http.HttpServletResponse")
+                                .or(ElementMatchers.named("javax.servlet.http.HttpServletResponse"))))
+                .transform((builder, td, cl, mod, pd) -> builder
+                        .visit(Advice.to(SendRedirectAdvice.class)
+                                .on(ElementMatchers.named("sendRedirect").and(ElementMatchers.takesArguments(String.class))))
+                        .visit(Advice.to(ResponseHeaderAdvice.class)
+                                .on(ElementMatchers.namedOneOf("addHeader", "setHeader")
+                                        .and(ElementMatchers.takesArguments(String.class, String.class))))
+                        .visit(Advice.to(AddCookieAdvice.class)
+                                .on(ElementMatchers.named("addCookie").and(ElementMatchers.takesArguments(1)))))
+                .installOn(inst);
+
+        // 3. Spring MVC DispatcherServlet & RequestMappingHandlerMapping
+        KovaAgent.baseAgentBuilder()
+                .type(ElementMatchers.named("org.springframework.web.servlet.DispatcherServlet"))
+                .transform((builder, td, cl, mod, pd) -> builder
+                        .visit(Advice.to(SpringDispatchAdvice.class)
+                                .on(ElementMatchers.named("doDispatch").and(ElementMatchers.takesArguments(2)))))
+                .installOn(inst);
+
+        KovaAgent.baseAgentBuilder()
+                .type(ElementMatchers.named("org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping"))
+                .transform((builder, td, cl, mod, pd) -> builder
+                        .visit(Advice.to(SpringRoutesAdvice.class)
+                                .on(ElementMatchers.named("afterPropertiesSet").and(ElementMatchers.takesArguments(0)))))
+                .installOn(inst);
+
+        // 4. Spring WebFlux WebHandler.handle(ServerWebExchange)
+        KovaAgent.baseAgentBuilder()
+                .type(ElementMatchers.hasSuperType(ElementMatchers.named("org.springframework.web.server.WebHandler")))
+                .transform((builder, td, cl, mod, pd) -> builder
+                        .visit(Advice.to(WebFluxHandleAdvice.class)
+                                .on(ElementMatchers.named("handle").and(ElementMatchers.takesArguments(1)))))
+                .installOn(inst);
+    }
+
+    public static final class HttpServletServiceAdvice {
+        @Advice.OnMethodEnter
+        public static ContextHolder.Scope onEnter(@Advice.Argument(0) Object req,
+                                                  @Advice.Argument(1) Object res) {
+            if (ContextHolder.current() != null) {
+                return null;
+            }
+            RequestContext ctx = ServletSupport.buildContext(req, "servlet");
+            ctx.getNotes().put("_ownHost", ServletSupport.getOwnHost(req));
+            ctx.getNotes().put("_secure", ServletSupport.isSecure(req));
+            return ContextHolder.enter(ctx, true);
+        }
+
+        @Advice.OnMethodExit(onThrowable = Throwable.class)
+        public static void onExit(@Advice.Enter ContextHolder.Scope scope,
+                                  @Advice.Argument(0) Object req,
+                                  @Advice.Argument(1) Object res,
+                                  @Advice.Thrown(readOnly = false) Throwable thrown) {
+            RequestContext ctx = ContextHolder.current();
+            try {
+                if (ctx != null) {
+                    ServletSupport.enrichFromSpringAttributes(ctx, req);
+                }
+                KovaBlockedException blocked = ServletSupport.findBlockedException(thrown);
+                if (blocked != null || (ctx != null && ctx.getNotes().containsKey("blocked"))) {
+                    ServletSupport.writeBlockedResponse(req, res);
+                    thrown = null;
+                }
+            } finally {
+                if (scope != null) {
+                    scope.close();
+                }
+            }
+        }
+    }
+
+    public static final class SendRedirectAdvice {
+        @Advice.OnMethodEnter
+        public static void onEnter(@Advice.This Object res, @Advice.Argument(0) String location) {
+            ServletSupport.checkSendRedirect(res, location);
+        }
+    }
+
+    public static final class ResponseHeaderAdvice {
+        @Advice.OnMethodEnter
+        public static void onEnter(@Advice.Argument(0) String name, @Advice.Argument(1) String value) {
+            ServletSupport.checkResponseHeader(name, value);
+        }
+    }
+
+    public static final class AddCookieAdvice {
+        @Advice.OnMethodEnter
+        public static void onEnter(@Advice.Argument(0) Object cookie) {
+            ServletSupport.checkAddedCookie(cookie);
+        }
+    }
+
+    public static final class SpringDispatchAdvice {
+        @Advice.OnMethodEnter
+        public static void onEnter(@Advice.Argument(0) Object req) {
+            RequestContext ctx = ContextHolder.current();
+            if (ctx != null) {
+                ctx.setFramework("spring-boot");
+                ServletSupport.enrichFromSpringAttributes(ctx, req);
+            }
+        }
+
+        @Advice.OnMethodExit(onThrowable = Throwable.class)
+        public static void onExit(@Advice.Argument(0) Object req,
+                                  @Advice.Argument(1) Object res,
+                                  @Advice.Thrown(readOnly = false) Throwable thrown) {
+            RequestContext ctx = ContextHolder.current();
+            if (ctx != null) {
+                ServletSupport.enrichFromSpringAttributes(ctx, req);
+            }
+            KovaBlockedException blocked = ServletSupport.findBlockedException(thrown);
+            if (blocked != null || (ctx != null && ctx.getNotes().containsKey("blocked"))) {
+                ServletSupport.writeBlockedResponse(req, res);
+                thrown = null;
+            }
+        }
+    }
+
+    public static final class SpringRoutesAdvice {
+        @Advice.OnMethodExit
+        public static void onExit(@Advice.This Object mapping) {
+            RouteDiscoverer.reportSpringHandlerMapping(mapping);
+        }
+    }
+
+    public static final class WebFluxHandleAdvice {
+        @Advice.OnMethodEnter
+        public static ContextHolder.Scope onEnter(@Advice.Argument(0) Object exchange) {
+            if (ContextHolder.current() != null) return null;
+            RequestContext ctx = WebFluxSupport.buildContext(exchange);
+            return ContextHolder.enter(ctx, true);
+        }
+
+        @Advice.OnMethodExit(onThrowable = Throwable.class)
+        public static void onExit(@Advice.Enter ContextHolder.Scope scope,
+                                  @Advice.Argument(0) Object exchange,
+                                  @Advice.Thrown(readOnly = false) Throwable thrown) {
+            RequestContext ctx = ContextHolder.current();
+            try {
+                KovaBlockedException blocked = ServletSupport.findBlockedException(thrown);
+                if (blocked != null || (ctx != null && ctx.getNotes().containsKey("blocked"))) {
+                    WebFluxSupport.writeBlockedResponse(exchange);
+                    thrown = null;
+                }
+            } finally {
+                if (scope != null) scope.close();
+            }
+        }
+    }
+}
