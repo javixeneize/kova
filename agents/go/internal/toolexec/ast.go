@@ -15,12 +15,22 @@ import (
 // KovaImportPath is the canonical Go import path of the Kova runtime package.
 const KovaImportPath = "github.com/javixeneize/kova/agents/go"
 
+// ArgWrapper describes wrapping a specific argument of a third-party/stdlib call
+// (e.g. `lambda.Start(fn)` -> `lambda.Start(_kova.WrapLambda(fn))`) without requiring
+// Kova itself to import the target library.
+type ArgWrapper struct {
+	ArgIndex int
+	HookFunc string
+}
+
 // DefaultRewrites maps "<importPath>.<funcName>" to the corresponding exported function in package kova.
 var DefaultRewrites = map[string]string{
 	"net/http.ListenAndServe":    "HookListenAndServe",
 	"net/http.ListenAndServeTLS": "HookListenAndServeTLS",
 	"net/http.HandleFunc":        "HookHandleFunc",
 	"net/http.Handle":            "HookHandle",
+	"net/http.Redirect":          "HookHTTPRedirect",
+	"net/http.SetCookie":         "HookHTTPSetCookie",
 	"os.Open":                    "HookOpen",
 	"os.ReadFile":                "HookReadFile",
 	"os.OpenFile":                "HookOpenFile",
@@ -30,12 +40,23 @@ var DefaultRewrites = map[string]string{
 	"os/exec.CommandContext":     "HookExecCommandContext",
 }
 
+// DefaultArgWrappers maps "<importPath>.<funcName>" to an argument wrapper hook in package kova.
+var DefaultArgWrappers = map[string]ArgWrapper{
+	"github.com/aws/aws-lambda-go/lambda.Start":                  {ArgIndex: 0, HookFunc: "WrapLambda"},
+	"github.com/aws/aws-lambda-go/lambda.StartWithOptions":       {ArgIndex: 0, HookFunc: "WrapLambda"},
+	"github.com/aws/aws-lambda-go/lambda.StartWithContext":       {ArgIndex: 1, HookFunc: "WrapLambda"},
+	"github.com/aws/aws-lambda-go/lambda.StartHandler":           {ArgIndex: 0, HookFunc: "WrapLambdaHandler"},
+	"github.com/aws/aws-lambda-go/lambda.StartHandlerWithContext": {ArgIndex: 1, HookFunc: "WrapLambdaHandler"},
+}
+
 // RewriteOptions controls AST instrumentation for a single Go source file.
 type RewriteOptions struct {
 	// InjectInit adds `func init() { _kova.InitAgent() }` when the file declares `package main`.
 	InjectInit bool
 	// Rewrites overrides DefaultRewrites when non-nil.
 	Rewrites map[string]string
+	// ArgWrappers overrides DefaultArgWrappers when non-nil.
+	ArgWrappers map[string]ArgWrapper
 }
 
 // RewriteFile parses a Go source file and rewrites matching stdlib entrypoint/sink calls to
@@ -59,6 +80,10 @@ func RewriteFile(origPath string, src []byte, opts RewriteOptions) ([]byte, bool
 	rewrites := opts.Rewrites
 	if rewrites == nil {
 		rewrites = DefaultRewrites
+	}
+	argWrappers := opts.ArgWrappers
+	if argWrappers == nil {
+		argWrappers = DefaultArgWrappers
 	}
 
 	// Build local import alias -> canonical import path map.
@@ -100,10 +125,11 @@ func RewriteFile(origPath string, src []byte, opts RewriteOptions) ([]byte, bool
 	rewrittenAliases := make(map[string]bool)
 	changed := false
 
-	if len(importedAliases) > 0 && len(rewrites) > 0 {
+	if len(importedAliases) > 0 && (len(rewrites) > 0 || len(argWrappers) > 0) {
 		w := &scopeRewriter{
 			importedAliases:  importedAliases,
 			rewrites:         rewrites,
+			argWrappers:      argWrappers,
 			kovaAlias:        kovaAlias,
 			rewrittenAliases: rewrittenAliases,
 		}
@@ -223,6 +249,7 @@ func pickUniqueAlias(base string, used map[string]bool) string {
 type scopeRewriter struct {
 	importedAliases  map[string]string
 	rewrites         map[string]string
+	argWrappers      map[string]ArgWrapper
 	kovaAlias        string
 	rewrittenAliases map[string]bool
 	scopes           []map[string]bool
@@ -442,6 +469,18 @@ func (w *scopeRewriter) walkExpr(e ast.Expr) {
 						w.rewrittenAliases[xID.Name] = true
 						sel.X = &ast.Ident{NamePos: xID.NamePos, Name: w.kovaAlias}
 						sel.Sel = &ast.Ident{NamePos: sel.Sel.NamePos, Name: hookFn}
+						w.changed = true
+						return
+					}
+					if aw, match := w.argWrappers[key]; match && aw.ArgIndex >= 0 && aw.ArgIndex < len(ex.Args) {
+						origArg := ex.Args[aw.ArgIndex]
+						ex.Args[aw.ArgIndex] = &ast.CallExpr{
+							Fun: &ast.SelectorExpr{
+								X:   &ast.Ident{NamePos: origArg.Pos(), Name: w.kovaAlias},
+								Sel: ast.NewIdent(aw.HookFunc),
+							},
+							Args: []ast.Expr{origArg},
+						}
 						w.changed = true
 						return
 					}

@@ -39,8 +39,12 @@ func RegisterHTTPHandlerWrapper(fn func(h http.Handler) http.Handler) {
 	hookMu.Unlock()
 }
 
-// InitAgent is inserted into instrumented main packages to initialize Kova automatically from IAST_* env vars.
+// InitAgent is inserted into instrumented main packages to initialize Kova automatically from
+// IAST_* env vars if Start / StartWithConfig has not already been called.
 func InitAgent() {
+	if started.Load() {
+		return
+	}
 	Start()
 }
 
@@ -58,67 +62,10 @@ func WrapHTTPHandler(h http.Handler) http.Handler {
 	return Middleware(h)
 }
 
-// Middleware wraps an http.Handler with Kova per-request context, source extraction, coverage,
-// and fail-open RASP BlockedError recovery.
+// Middleware wraps an http.Handler with Kova per-request context, source extraction, response
+// inspection (reflected XSS, open redirect, insecure cookies), coverage, and RASP 403 recovery.
 func Middleware(next http.Handler) http.Handler {
-	if next == nil {
-		next = http.DefaultServeMux
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !ActiveConfig().Enabled {
-			next.ServeHTTP(w, r)
-			return
-		}
-		path := "/"
-		if r.URL != nil && r.URL.Path != "" {
-			path = r.URL.Path
-		}
-		// Peek up to maxBodyBytes before next.ServeHTTP drains r.Body; parsing stays lazy.
-		var peekedBody []byte
-		if r.Body != nil && r.Body != http.NoBody {
-			peekedBody = PeekAndRestoreBody(r)
-		}
-		contentType := r.Header.Get("Content-Type")
-		var reqWithCtx *http.Request
-		rc := NewRequestContext(
-			"net/http",
-			r.Method,
-			path,
-			func() []Source {
-				req := reqWithCtx
-				if req == nil {
-					req = r
-				}
-				return ExtractHTTPRequestSourcesWithBody(req, peekedBody, contentType)
-			},
-			func() string {
-				if p := requestPattern(reqWithCtx); p != "" {
-					return normalizeGoServeMuxPattern(p)
-				}
-				if p := requestPattern(r); p != "" {
-					return normalizeGoServeMuxPattern(p)
-				}
-				return ""
-			},
-		)
-		scope := Enter(rc, true)
-		defer scope.Close()
-
-		reqWithCtx = r.WithContext(WithRequestContext(r.Context(), rc))
-		defer func() {
-			if rec := recover(); rec != nil {
-				if err, ok := rec.(error); ok {
-					if _, blocked := IsBlocked(err); blocked {
-						writeBlockedHTTP(w, r.Method)
-						return
-					}
-				}
-				panic(rec)
-			}
-		}()
-
-		next.ServeHTTP(w, reqWithCtx)
-	})
+	return HTTPMiddleware("net/http", next)
 }
 
 func normalizeGoServeMuxPattern(pattern string) string {
@@ -167,12 +114,14 @@ func writeBlockedHTTP(w http.ResponseWriter, method string) {
 // HookListenAndServe replaces http.ListenAndServe in instrumented binaries.
 func HookListenAndServe(addr string, handler http.Handler) error {
 	InitAgent()
+	FlushDefaultMuxRoutes()
 	return http.ListenAndServe(addr, WrapHTTPHandler(handler))
 }
 
 // HookListenAndServeTLS replaces http.ListenAndServeTLS in instrumented binaries.
 func HookListenAndServeTLS(addr, certFile, keyFile string, handler http.Handler) error {
 	InitAgent()
+	FlushDefaultMuxRoutes()
 	return http.ListenAndServeTLS(addr, certFile, keyFile, WrapHTTPHandler(handler))
 }
 
@@ -195,7 +144,9 @@ func attachPatternContext(pattern string, r *http.Request) {
 // HookHandleFunc wraps handlers registered on http.DefaultServeMux.
 func HookHandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request)) {
 	InitAgent()
+	recordDefaultMuxRoute(pattern)
 	http.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		FlushDefaultMuxRoutes()
 		if Current() != nil {
 			attachPatternContext(pattern, r)
 			handler(w, r)
@@ -211,7 +162,9 @@ func HookHandleFunc(pattern string, handler func(http.ResponseWriter, *http.Requ
 // HookHandle wraps http.Handler registrations on http.DefaultServeMux.
 func HookHandle(pattern string, handler http.Handler) {
 	InitAgent()
+	recordDefaultMuxRoute(pattern)
 	http.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		FlushDefaultMuxRoutes()
 		if Current() != nil {
 			attachPatternContext(pattern, r)
 			handler.ServeHTTP(w, r)
