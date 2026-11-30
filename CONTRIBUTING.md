@@ -9,6 +9,24 @@ Thanks for helping improve **Kova**! Whether you are fixing a detection edge cas
 3. **One collector, one protocol** — every language agent speaks [`spec/`](spec) and streams to the same `kova-server`.
 4. **Shared conformance bar** — detection changes should be backed by cross-language vectors in [`spec/vectors/`](spec/vectors) (see [docs/conformance.md](docs/conformance.md)).
 
+## Project Layout
+
+```text
+kova/
+├── iast_agent/        Python IAST + RASP agent (zero third-party dependencies)
+├── agents/
+│   ├── node/          Node.js / TypeScript IAST + RASP agent (@kova/agent)
+│   └── java/          Java / JVM IAST + RASP agent (shaded kova-agent.jar + Spring Boot 3 demo)
+├── iast_server/       Collector & dashboard server (Flask + SQLite + pre-built static/)
+├── dashboard/         Dashboard source (Vue 3, Vite, Tailwind CSS)
+├── spec/              Language-agnostic protocol JSON Schemas & shared conformance test vectors
+├── tests/             Automated Python/collector/driver test suite + fixture apps
+├── docs/              Guides and dashboard screenshots
+└── examples/          Helper script for driving the iast-demo Flask app
+```
+
+The CLI commands are `kova`, `kova-node`, and `kova-server`; the Python packages keep their module names `iast_agent` and `iast_server`.
+
 ## Local Development Setup
 
 ### Python agent & collector (`Python 3.9+`)
