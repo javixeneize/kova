@@ -19,4 +19,11 @@ def start(**overrides):
     return agent.start(**overrides)
 
 
-__all__ = ["IastBlocked", "start", "__version__"]
+def flush(timeout_ms=None):
+    """Flush queued findings, routes, and route hits to the collector within a bounded timeout."""
+    from . import agent
+
+    return agent.flush(timeout_ms=timeout_ms)
+
+
+__all__ = ["IastBlocked", "start", "flush", "__version__"]

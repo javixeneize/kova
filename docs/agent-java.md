@@ -197,6 +197,8 @@ jobs:
 | `IAST_APP_PACKAGES` | `appPackages=` | None | Comma-separated package prefixes (e.g. `com.acme.shop`) treated as app code for attribution |
 | `IAST_QUIET` | `quiet=` | Off | Suppress per-finding stderr output (`1`/`true`) |
 | `IAST_DEBUG` | `debug=` | Off | Log internal ByteBuddy & agent diagnostics to stderr (`1`/`true`) |
+| `IAST_FLUSH_ON_REQUEST` | `flushOnRequest=` | Auto *(on in FaaS)* | Deterministically flush routes, findings, and hits before each request/invocation ends (auto-enabled on AWS Lambda, Cloud Functions, Cloud Run, and Azure Functions) |
+| `IAST_FLUSH_TIMEOUT_MS` | `flushTimeoutMs=` | `1500` | Strict fail-open timeout in milliseconds (`50`–`10000`) for per-request flush |
 | `IAST_ENABLED` | `enabled=` | On | Set `0`/`false` to disable instrumentation without changing JVM flags |
 
 <a id="what-it-covers"></a>

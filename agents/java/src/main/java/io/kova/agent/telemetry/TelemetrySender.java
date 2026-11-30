@@ -26,6 +26,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Non-blocking HTTP(S) telemetry sender using java.base HttpURLConnection (works in bootstrap
@@ -39,9 +40,12 @@ public final class TelemetrySender {
 
     private static volatile String baseUrl = null;
     private static volatile String token = "";
+    private static volatile int requestTimeoutMs = TIMEOUT_MS;
     private static volatile boolean hitsUnsupported = false;
 
     private static final BlockingQueue<Map<String, Object>> QUEUE = new LinkedBlockingQueue<>(MAX_QUEUE);
+    private static final AtomicInteger PENDING_FINDINGS = new AtomicInteger(0);
+    private static final Object IDLE_LOCK = new Object();
     private static final Set<Future<?>> ROUTE_FUTURES = ConcurrentHashMap.newKeySet();
     private static final AtomicBoolean WORKER_STARTED = new AtomicBoolean(false);
 
@@ -68,7 +72,12 @@ public final class TelemetrySender {
     }
 
     public static void configure(String collector, String authToken) {
+        configure(collector, authToken, TIMEOUT_MS);
+    }
+
+    public static void configure(String collector, String authToken, int reqTimeoutMs) {
         hitsUnsupported = false;
+        requestTimeoutMs = Math.max(50, Math.min(TIMEOUT_MS, reqTimeoutMs));
         if (collector != null && !collector.trim().isEmpty()) {
             try {
                 baseUrl = validateCollectorUrl(collector);
@@ -91,6 +100,16 @@ public final class TelemetrySender {
         }
     }
 
+    private static void completePending(int count) {
+        if (count <= 0) return;
+        int remaining = PENDING_FINDINGS.updateAndGet(v -> Math.max(0, v - count));
+        if (remaining == 0) {
+            synchronized (IDLE_LOCK) {
+                IDLE_LOCK.notifyAll();
+            }
+        }
+    }
+
     private static void drainLoop() {
         while (true) {
             try {
@@ -98,13 +117,17 @@ public final class TelemetrySender {
                 List<Map<String, Object>> batch = new ArrayList<>(MAX_BATCH);
                 batch.add(first);
                 QUEUE.drainTo(batch, MAX_BATCH - 1);
-                String target = baseUrl;
-                if (target != null) {
-                    try {
-                        postJson(target + "/api/findings", batch, token);
-                    } catch (Exception err) {
-                        Log.debug("could not send " + batch.size() + " finding(s)", err);
+                try {
+                    String target = baseUrl;
+                    if (target != null) {
+                        try {
+                            postJson(target + "/api/findings", batch, token, requestTimeoutMs);
+                        } catch (Exception err) {
+                            Log.debug("could not send " + batch.size() + " finding(s)", err);
+                        }
                     }
+                } finally {
+                    completePending(batch.size());
                 }
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
@@ -118,7 +141,9 @@ public final class TelemetrySender {
     public static void send(Map<String, Object> finding) {
         if (baseUrl == null || finding == null) return;
         ensureWorker();
+        PENDING_FINDINGS.incrementAndGet();
         if (!QUEUE.offer(finding)) {
+            completePending(1);
             Log.debug("too many findings waiting for the collector; one was dropped", null);
         }
     }
@@ -133,10 +158,11 @@ public final class TelemetrySender {
         payload.put("routes", routes);
         final String url = target + "/api/routes";
         final String secret = token;
+        final int timeout = requestTimeoutMs;
 
         Future<?> fut = ROUTE_POOL.submit(() -> {
             try {
-                postJson(url, payload, secret);
+                postJson(url, payload, secret, timeout);
             } catch (Exception err) {
                 Log.debug("could not send " + routes.size() + " route(s) to " + url, err);
             }
@@ -145,7 +171,7 @@ public final class TelemetrySender {
     }
 
     public static void waitForRoutes(long timeoutMs) {
-        long deadline = System.currentTimeMillis() + timeoutMs;
+        long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMs);
         for (Future<?> fut : new ArrayList<>(ROUTE_FUTURES)) {
             long rem = deadline - System.currentTimeMillis();
             if (rem <= 0) break;
@@ -154,12 +180,18 @@ public final class TelemetrySender {
             } catch (Exception ignored) {
                 // Fail open
             } finally {
-                ROUTE_FUTURES.remove(fut);
+                if (fut.isDone()) {
+                    ROUTE_FUTURES.remove(fut);
+                }
             }
         }
     }
 
     public static void postHits(String service, List<Map<String, Object>> hits) throws IOException {
+        postHits(service, hits, requestTimeoutMs);
+    }
+
+    public static void postHits(String service, List<Map<String, Object>> hits, int timeoutMs) throws IOException {
         String target = baseUrl;
         if (target == null || hits == null || hits.isEmpty() || hitsUnsupported) return;
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -167,7 +199,7 @@ public final class TelemetrySender {
         payload.put("language", Identity.LANGUAGE);
         payload.put("hits", hits);
         try {
-            postJson(target + "/api/hits", payload, token);
+            postJson(target + "/api/hits", payload, token, timeoutMs);
         } catch (HttpStatusException e) {
             if (e.statusCode == 404) {
                 hitsUnsupported = true;
@@ -178,16 +210,21 @@ public final class TelemetrySender {
     }
 
     public static String postJson(String targetUrl, Object payload, String overrideToken) throws IOException {
+        return postJson(targetUrl, payload, overrideToken, requestTimeoutMs);
+    }
+
+    public static String postJson(String targetUrl, Object payload, String overrideToken, int timeoutMs) throws IOException {
         String validated = validateCollectorUrl(targetUrl);
         byte[] body = Json.stringify(payload).getBytes(StandardCharsets.UTF_8);
         String secret = overrideToken != null ? overrideToken.trim() : token;
+        int effective = Math.max(50, Math.min(TIMEOUT_MS, timeoutMs));
 
         try (ContextHolder.Scope ignored = ContextHolder.guard()) {
             HttpURLConnection conn = (HttpURLConnection) new URL(validated).openConnection();
             try {
                 conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(TIMEOUT_MS);
-                conn.setReadTimeout(TIMEOUT_MS);
+                conn.setConnectTimeout(effective);
+                conn.setReadTimeout(effective);
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
@@ -231,17 +268,33 @@ public final class TelemetrySender {
     }
 
     public static void flush(long timeoutMs) {
-        long deadline = System.currentTimeMillis() + timeoutMs;
+        long deadline = System.currentTimeMillis() + Math.max(50L, timeoutMs);
         String target = baseUrl;
         if (target != null) {
-            while (!QUEUE.isEmpty() && System.currentTimeMillis() < deadline) {
+            while (!QUEUE.isEmpty()) {
+                long rem = deadline - System.currentTimeMillis();
+                if (rem <= 0) break;
                 List<Map<String, Object>> batch = new ArrayList<>(MAX_BATCH);
                 QUEUE.drainTo(batch, MAX_BATCH);
                 if (!batch.isEmpty()) {
                     try {
-                        postJson(target + "/api/findings", batch, token);
+                        postJson(target + "/api/findings", batch, token, (int) Math.min(Integer.MAX_VALUE, rem));
                     } catch (Exception err) {
                         Log.debug("flush failed for " + batch.size() + " finding(s)", err);
+                    } finally {
+                        completePending(batch.size());
+                    }
+                }
+            }
+            synchronized (IDLE_LOCK) {
+                while (PENDING_FINDINGS.get() > 0) {
+                    long rem = deadline - System.currentTimeMillis();
+                    if (rem <= 0) break;
+                    try {
+                        IDLE_LOCK.wait(rem);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                        break;
                     }
                 }
             }
@@ -255,8 +308,13 @@ public final class TelemetrySender {
     public static void reset() {
         baseUrl = null;
         token = "";
+        requestTimeoutMs = TIMEOUT_MS;
         hitsUnsupported = false;
         QUEUE.clear();
+        PENDING_FINDINGS.set(0);
+        synchronized (IDLE_LOCK) {
+            IDLE_LOCK.notifyAll();
+        }
         ROUTE_FUTURES.clear();
     }
 

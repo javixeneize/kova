@@ -30,10 +30,56 @@ function config() {
   return currentConfig;
 }
 
+function senderTimeoutFor(cfg) {
+  return cfg.flushOnRequest ? Math.min(5000, cfg.flushTimeoutMs) : 5000;
+}
+
+function configureTelemetry(cfg) {
+  sender.configure(cfg.collector, cfg.token, { requestTimeoutMs: senderTimeoutFor(cfg) });
+  coverage.configure({
+    getService: serviceName,
+    hasCollector: () => Boolean(currentConfig.collector),
+    isFlushOnRequest: () => Boolean(currentConfig.flushOnRequest),
+  });
+}
+
 function setConfig(cfg) {
   currentConfig = cfg instanceof Config ? cfg : new Config(cfg || {});
-  sender.configure(currentConfig.collector, currentConfig.token);
+  configureTelemetry(currentConfig);
   return currentConfig;
+}
+
+async function flush(timeoutMs = null) {
+  if (!currentConfig.collector) return;
+  const budget = Math.max(
+    50,
+    timeoutMs !== null && timeoutMs !== undefined ? Number(timeoutMs) || currentConfig.flushTimeoutMs : currentConfig.flushTimeoutMs
+  );
+  const deadline = Date.now() + budget;
+  try {
+    let rem = deadline - Date.now();
+    if (rem > 0) {
+      await sender.waitForRoutes(rem);
+    }
+    rem = deadline - Date.now();
+    if (rem > 0) {
+      await sender.flush(rem);
+    }
+    rem = deadline - Date.now();
+    if (rem > 0) {
+      await coverage.report(rem);
+    }
+  } catch (err) {
+    log.debug('flush failed', err);
+  }
+}
+
+function onRequestEnded(ctx) {
+  coverage.record(ctx);
+  if (currentConfig.collector && currentConfig.flushOnRequest) {
+    return flush(currentConfig.flushTimeoutMs);
+  }
+  return null;
 }
 
 function isInstalled() {
@@ -132,16 +178,12 @@ function install(overrides = {}) {
     return false;
   }
   if (installed) {
-    sender.configure(cfg.collector, cfg.token);
+    configureTelemetry(cfg);
     return true;
   }
 
-  sender.configure(cfg.collector, cfg.token);
-  coverage.configure({
-    getService: serviceName,
-    hasCollector: () => Boolean(currentConfig.collector),
-  });
-  context.onRequestEnd((ctx) => coverage.record(ctx));
+  configureTelemetry(cfg);
+  context.onRequestEnd(onRequestEnded);
   hook.installHookLoader();
   require('./frameworks').install();
   require('./sinks').install();
@@ -180,4 +222,5 @@ module.exports = {
   serviceName,
   emit,
   guarded,
+  flush,
 };

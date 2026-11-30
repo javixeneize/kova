@@ -5,6 +5,7 @@ from __future__ import annotations
 import atexit
 import os
 import threading
+import time
 from typing import Optional
 
 from . import log, reporter, sender
@@ -20,6 +21,39 @@ def config() -> Config:
     if _config is None:
         _config = Config.from_env()
     return _config
+
+
+def flush(timeout_ms: Optional[int] = None) -> None:
+    """Deterministically drain queued findings, route discovery, and route hits within a strict
+    fail-open budget. Used automatically on request end in serverless / flush_on_request mode."""
+    cfg = config()
+    if not cfg.collector:
+        return
+    budget_ms = cfg.flush_timeout_ms if timeout_ms is None else max(50, int(timeout_ms))
+    deadline = time.monotonic() + (budget_ms / 1000.0)
+    try:
+        from . import coverage
+
+        rem = deadline - time.monotonic()
+        if rem > 0:
+            sender.wait_for_routes(rem)
+        rem = deadline - time.monotonic()
+        if rem > 0:
+            sender.flush(timeout=rem)
+        rem = deadline - time.monotonic()
+        if rem > 0:
+            coverage.report(timeout=rem)
+    except Exception:
+        log.exception("flush failed")
+
+
+def _on_request_end(ctx) -> None:
+    from . import coverage
+
+    coverage.record(ctx)
+    cfg = config()
+    if cfg.collector and cfg.flush_on_request:
+        flush(cfg.flush_timeout_ms)
 
 
 def start(**overrides) -> Config:
@@ -49,10 +83,11 @@ def start(**overrides) -> Config:
             except Exception:
                 log.exception("could not install %s", install.__module__)
         if cfg.collector:
-            sender.configure(cfg.collector, cfg.token)
-            from . import context, coverage
+            req_timeout = min(5.0, cfg.flush_timeout_ms / 1000.0) if cfg.flush_on_request else 5.0
+            sender.configure(cfg.collector, cfg.token, request_timeout=req_timeout)
+            from . import context
 
-            context.on_request_end(coverage.record)
+            context.on_request_end(_on_request_end)
         if not cfg.launched:
             atexit.register(reporter.summary, cfg.output)
         return cfg

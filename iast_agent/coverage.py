@@ -42,7 +42,8 @@ def _is_matched_route(ctx) -> bool:
 
 def record(ctx) -> None:
     """Count one finished request. Called for the outermost request context only."""
-    if sys.is_finalizing() or not config().collector:
+    cfg = config()
+    if sys.is_finalizing() or not cfg.collector:
         return
     matched = _is_matched_route(ctx)
     key = ((ctx.method or "GET").upper(), ctx.path or "/")
@@ -81,16 +82,22 @@ def _put_back(hits: List[dict]) -> None:
                 _counts[key] = h["count"]
 
 
-def report() -> None:
+def report(timeout: Optional[float] = None) -> None:
     hits = take()
     if not hits:
         return
     from .sinks import _script_name
 
     cfg = config()
+    budget = 5.0 if timeout is None else max(0.0, float(timeout))
+    deadline = time.monotonic() + budget
     try:
-        sender.wait_for_routes()
-        sender.post_hits(cfg.service or _script_name(), hits)
+        sender.wait_for_routes(max(0.0, deadline - time.monotonic()))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            _put_back(hits)
+            return
+        sender.post_hits(cfg.service or _script_name(), hits, timeout=remaining)
     except Exception:
         _put_back(hits)
         log.exception("could not send the request counts of %d route(s)", len(hits))
@@ -100,12 +107,20 @@ def _start_locked() -> None:
     global _thread, _atexit_registered
     if sys.is_finalizing():
         return
-    if _thread is None or not _thread.is_alive():
+    if not config().flush_on_request and (_thread is None or not _thread.is_alive()):
         _thread = threading.Thread(target=_loop, name="iast-coverage", daemon=True)
         _thread.start()
     if not _atexit_registered:
         atexit.register(report)
         _atexit_registered = True
+
+
+def reset() -> None:
+    """Clear accumulated route counts (primarily for tests)."""
+    global _counts, _unmatched_keys
+    with _lock:
+        _counts = {}
+        _unmatched_keys = set()
 
 
 def _loop() -> None:

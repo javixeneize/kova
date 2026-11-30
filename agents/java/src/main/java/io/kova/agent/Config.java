@@ -13,6 +13,10 @@ import java.util.Set;
  * Configuration parsed from IAST_* environment variables and optional -javaagent arguments.
  */
 public final class Config {
+    public static final int DEFAULT_FLUSH_TIMEOUT_MS = 1500;
+    public static final int MIN_FLUSH_TIMEOUT_MS = 50;
+    public static final int MAX_FLUSH_TIMEOUT_MS = 10000;
+
     public final boolean enabled;
     public final String mode;
     public final String output;
@@ -25,6 +29,8 @@ public final class Config {
     public final String token;
     public final Set<String> disabled;
     public final Set<String> appPackages;
+    public final boolean flushOnRequest;
+    public final int flushTimeoutMs;
 
     private Config(Builder b) {
         this.enabled = b.enabled;
@@ -41,6 +47,58 @@ public final class Config {
         this.token = b.token == null ? "" : b.token.trim();
         this.disabled = Collections.unmodifiableSet(new HashSet<>(b.disabled));
         this.appPackages = Collections.unmodifiableSet(new HashSet<>(b.appPackages));
+        this.flushOnRequest = b.flushOnRequest;
+        this.flushTimeoutMs = clampFlushTimeout(b.flushTimeoutMs);
+    }
+
+    public static String detectServerlessPlatform(Map<String, String> env) {
+        Map<String, String> src = env == null ? System.getenv() : env;
+        if (nonEmpty(src.get("AWS_LAMBDA_FUNCTION_NAME"))) {
+            return "aws-lambda";
+        }
+        if (nonEmpty(src.get("FUNCTION_TARGET"))) {
+            return "gcp-functions";
+        }
+        if (nonEmpty(src.get("K_SERVICE"))) {
+            if (nonEmpty(src.get("FUNCTION_SIGNATURE_TYPE"))) {
+                return "gcp-functions";
+            }
+            return "gcp-cloud-run";
+        }
+        if (nonEmpty(src.get("FUNCTIONS_WORKER_RUNTIME"))) {
+            return "azure-functions";
+        }
+        return "";
+    }
+
+    public static boolean isServerless(Map<String, String> env) {
+        return !detectServerlessPlatform(env).isEmpty();
+    }
+
+    public static String serverlessServiceName(Map<String, String> env) {
+        Map<String, String> src = env == null ? System.getenv() : env;
+        String[] keys = {"AWS_LAMBDA_FUNCTION_NAME", "K_SERVICE", "FUNCTION_TARGET"};
+        for (String key : keys) {
+            String val = src.get(key);
+            if (nonEmpty(val)) {
+                return val.trim();
+            }
+        }
+        if (nonEmpty(src.get("FUNCTIONS_WORKER_RUNTIME"))) {
+            String site = src.get("WEBSITE_SITE_NAME");
+            if (nonEmpty(site)) {
+                return site.trim();
+            }
+        }
+        return "";
+    }
+
+    private static boolean nonEmpty(String s) {
+        return s != null && !s.trim().isEmpty();
+    }
+
+    private static int clampFlushTimeout(int ms) {
+        return Math.max(MIN_FLUSH_TIMEOUT_MS, Math.min(MAX_FLUSH_TIMEOUT_MS, ms));
     }
 
     private static String toAbsPath(String p) {
@@ -58,12 +116,25 @@ public final class Config {
 
     public static Config fromEnv(Map<String, String> env, String agentArgs) {
         Map<String, String> argsMap = parseAgentArgs(agentArgs);
+        boolean serverless = isServerless(env);
+        String defaultOutput = serverless
+                ? Paths.get(System.getProperty("java.io.tmpdir", "/tmp"), "iast-findings.jsonl").toString()
+                : "iast-findings.jsonl";
+        String svc = pick("service", "IAST_SERVICE", argsMap, env, "");
+        if (!nonEmpty(svc)) {
+            svc = serverlessServiceName(env);
+        }
+        String out = pick("output", "IAST_OUTPUT", argsMap, env, "");
+        if (!nonEmpty(out)) {
+            out = defaultOutput;
+        }
+
         Builder b = new Builder();
         b.enabled = parseFlag(pick("enabled", "IAST_ENABLED", argsMap, env), true);
         b.mode = pick("mode", "IAST_MODE", argsMap, env, "report");
-        b.output = pick("output", "IAST_OUTPUT", argsMap, env, "iast-findings.jsonl");
+        b.output = out;
         b.sarif = pick("sarif", "IAST_SARIF", argsMap, env, "");
-        b.service = pick("service", "IAST_SERVICE", argsMap, env, "");
+        b.service = svc;
         b.minLength = parseInt(pick("minLength", "IAST_MIN_LENGTH", argsMap, env), 3);
         b.quiet = parseFlag(pick("quiet", "IAST_QUIET", argsMap, env), false);
         b.debug = parseFlag(pick("debug", "IAST_DEBUG", argsMap, env), false);
@@ -71,6 +142,8 @@ public final class Config {
         b.token = pick("token", "IAST_TOKEN", argsMap, env, "");
         b.disabled = parseCsv(pick("disable", "IAST_DISABLE", argsMap, env, ""));
         b.appPackages = parseCsv(pick("appPackages", "IAST_APP_PACKAGES", argsMap, env, ""));
+        b.flushOnRequest = parseFlag(pick("flushOnRequest", "IAST_FLUSH_ON_REQUEST", argsMap, env), serverless);
+        b.flushTimeoutMs = clampFlushTimeout(parseInt(pick("flushTimeoutMs", "IAST_FLUSH_TIMEOUT_MS", argsMap, env), DEFAULT_FLUSH_TIMEOUT_MS));
         return b.build();
     }
 
@@ -144,6 +217,8 @@ public final class Config {
         public String token = "";
         public Set<String> disabled = new HashSet<>();
         public Set<String> appPackages = new HashSet<>();
+        public boolean flushOnRequest = false;
+        public int flushTimeoutMs = DEFAULT_FLUSH_TIMEOUT_MS;
 
         public Builder enabled(boolean v) { this.enabled = v; return this; }
         public Builder mode(String v) { this.mode = v; return this; }
@@ -157,6 +232,8 @@ public final class Config {
         public Builder token(String v) { this.token = v; return this; }
         public Builder disabled(Set<String> v) { this.disabled = v == null ? new HashSet<>() : new HashSet<>(v); return this; }
         public Builder appPackages(Set<String> v) { this.appPackages = v == null ? new HashSet<>() : new HashSet<>(v); return this; }
+        public Builder flushOnRequest(boolean v) { this.flushOnRequest = v; return this; }
+        public Builder flushTimeoutMs(int v) { this.flushTimeoutMs = v; return this; }
 
         public Config build() {
             return new Config(this);
