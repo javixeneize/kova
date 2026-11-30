@@ -14,6 +14,9 @@ const sarif = require('./sarif');
 const scrub = require('./scrub');
 const sender = require('./sender');
 const sources = require('./sources');
+const url = require('./detection/url');
+const responses = require('./sinks/responses');
+const frameworks = require('./frameworks');
 
 module.exports = {
   install: agent.install,
@@ -32,11 +35,14 @@ module.exports = {
   context,
   coverage,
   frames,
+  frameworks,
   hook,
   identity,
   reporter,
+  responses,
   sarif,
   scrub,
   sender,
   sources,
+  url,
 };

@@ -142,15 +142,15 @@ function runWithContext(ctx, fn, { notify = true } = {}) {
     try {
       result = fn(ctx);
     } catch (err) {
-      if (isOuter) finishContext(ctx, notify);
+      if (isOuter && notify) finishContext(ctx, true);
       throw err;
     }
     if (result && typeof result.then === 'function') {
       return result.finally(() => {
-        if (isOuter) finishContext(ctx, notify);
+        if (isOuter && notify) finishContext(ctx, true);
       });
     }
-    if (isOuter) finishContext(ctx, notify);
+    if (isOuter && notify) finishContext(ctx, true);
     return result;
   });
 }
