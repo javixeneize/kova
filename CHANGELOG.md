@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Added
 - **Multi-language foundation (Phase 0)**:
   - Language-agnostic collector telemetry protocol & JSON Schemas (`spec/`), `language` attribution in SQLite/API (`#1`).
@@ -21,8 +23,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Jakarta & Javax Servlet, Spring Boot/MVC (`DispatcherServlet`, `RequestMappingHandlerMapping`), Spring WebFlux, JAX-RS, and Micronaut hooks (`#9`, `#24`).
   - Core detectors & ByteBuddy sink transformers (JDBC/JPA, `JdbcTemplate`, `ProcessBuilder`, `Files`, `URL`/`HttpRequest`, `ObjectInputStream`, SnakeYAML, JNDI/LDAP, SpEL, XXE, `MessageDigest`) passing all applicable conformance vectors (`#10`, `#25`).
   - Unmodified Spring Boot 3 demo app, live `-javaagent` E2E verification in CI, bootstrap classloader hardening, and `docs/agent-java.md` (`#11`, `#26`).
+- **Serverless & AWS Lambda support (Phase 3)**:
+  - Freeze-safe synchronous telemetry flush (`IAST_FLUSH_ON_REQUEST`, `IAST_FLUSH_TIMEOUT_MS`), automatic FaaS detection (AWS Lambda, Cloud Run, Cloud Functions, Azure Functions), auto-service naming, and `/tmp` output defaults across Python, Node.js, Java, and Go (`#27`, `#35`).
+  - Zero-code AWS Lambda HTTP adapters for Python & Node.js (API Gateway v1/v2, Function URLs, ALB, `kova-lambda-wrapper`) (`#28`, `#36`) and Java (`RequestHandler` ByteBuddy hook + CRaC/SnapStart lifecycle hooks) (`#29`, `#37`).
+  - Reproducible Lambda Layer ZIP builder (`serverless/build-layers.py`), SAM/Terraform/CDK IaC examples, CI Layer E2E suite, and `docs/serverless.md` (`#30`, `#38`).
+- **Go agent (Phase 4 — `kova-go`)**:
+  - Zero-dependency Go 1.22+ runtime SDK and compile-time `-toolexec` AST instrumentation CLI (`kova-go build`/`run`/`test`/`sarif`) with `//line` preservation and `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` cross-compilation (`#12`, `#39`).
+  - `net/http` (Go 1.22+ patterns), Gin, Echo, Chi, Fiber, and AWS Lambda Go (`aws-lambda-go` / `provided.al2023`) integrations with route discovery and whole-response checks (reflected XSS incl. gzip, open redirect, insecure cookies) (`#13`, `#40`).
+  - Go detectors & sinks (`database/sql/driver` wrapper, `os/exec`, `os` files, 3-layer SSRF + `DialContext` DNS-rebinding & IPv6 NAT64/6to4/Teredo defense, `text/template` & `html/template`, `crypto/md5`/`sha1`, `encoding/gob`, RE2-aware `regexp`, MongoDB BSON, LDAP, XXE) passing 104/104 applicable shared conformance vectors (`#14`, `#41`).
+  - Runnable `net/http`, Gin, and AWS Lambda Go demo apps, CI Go 1.22/1.23 matrix, and `docs/agent-go.md` (`#15`, `#42`).
+- **Distribution, Docker & Release automation**:
+  - Official `Dockerfile` for `kova-server` (with `IAST_SERVER_HOST`, `IAST_SERVER_PORT`, and `IAST_SERVER_ALLOWED_HOSTS` env vars) and multi-language `docker-compose.yml` playground (`--profile demo`).
+  - Automated GitHub Releases workflow (`.github/workflows/release.yml`) publishing `kova-agent.jar`, prebuilt `kova-go` binaries, Python/Node/Java AWS Lambda Layer ZIPs, Python wheel/sdist, `@kova/agent` tarball, GHCR `kova-server` container image, and `SHA256SUMS`.
 - **Open-source governance & documentation**:
-  - `LICENSE` (MIT), `NOTICE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, GitHub issue/PR templates, and per-stack quick-start instructions across Python, Node.js, and Java.
+  - `LICENSE` (MIT), `NOTICE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, GitHub issue/PR templates, and streamlined per-stack quick-start guides across Java, Node.js, Python, Go, and Serverless.
 
 ## [0.1.0] - Initial Python Release
 

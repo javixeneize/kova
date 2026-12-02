@@ -1,6 +1,6 @@
 {
   "name": "@kova/agent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Kova runtime IAST + RASP agent for Node.js — zero code changes, zero runtime dependencies.",
   "main": "./src/index.js",
   "exports": {

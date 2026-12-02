@@ -21,9 +21,11 @@ well as an **explicit SDK** for routers and custom pipelines.
 <a id="starting-it"></a>
 ## 🚀 Building & starting it
 
-### 1. Build the `kova-go` CLI
+### 1. Download or build the `kova-go` CLI
 
-From this repository (requires Go 1.22+):
+Download a prebuilt standalone archive (`kova-go-<version>-<os>-<arch>.tar.gz`, bundling `bin/kova-go`
+and the stdlib-only runtime source) from **[GitHub Releases](https://github.com/javixeneize/kova/releases)**,
+or build directly from this repository (requires Go 1.22+):
 
 ```sh
 go build -C agents/go -o /usr/local/bin/kova-go ./cmd/kova-go

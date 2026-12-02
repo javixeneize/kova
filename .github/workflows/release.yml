@@ -1,0 +1,238 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version label for dry-run artifact build (e.g. v0.2.0)"
+        required: false
+        default: "v0.2.0-dryrun"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  build-artifacts:
+    name: Build release artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Determine release version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare release-assets directory
+        run: mkdir -p release-assets
+
+      - name: Build Vue 3 dashboard bundle
+        working-directory: dashboard
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Build Python wheel and sdist
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --outdir release-assets
+
+      - name: Pack Node.js @kova/agent tarball
+        working-directory: agents/node
+        run: npm pack --pack-destination ../../release-assets
+
+      - name: Build shaded Java agent (kova-agent.jar)
+        working-directory: agents/java
+        run: |
+          mvn -B package
+          cp target/kova-agent.jar ../../release-assets/kova-agent.jar
+
+      - name: Build reproducible AWS Lambda Layer ZIPs (Python, Node.js, Java)
+        run: python3 serverless/build-layers.py --runtime all --out-dir release-assets
+
+      - name: Build standalone kova-go archives (linux/darwin, amd64/arm64)
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          for pair in "linux amd64" "linux arm64" "darwin amd64" "darwin arm64"; do
+            set -- $pair
+            GOOS="$1"
+            GOARCH="$2"
+            PKG_DIR="kova-go-${VERSION}-${GOOS}-${GOARCH}"
+            STAGE="$(mktemp -d)"
+            mkdir -p "${STAGE}/${PKG_DIR}/bin" "${STAGE}/${PKG_DIR}/agents/go/detection" "${STAGE}/${PKG_DIR}/agents/go/internal/toolexec"
+
+            (
+              cd agents/go
+              CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
+                go build -trimpath -ldflags="-s -w" -o "${STAGE}/${PKG_DIR}/bin/kova-go" ./cmd/kova-go
+            )
+
+            # Bundle stdlib-only Go runtime source alongside bin/kova-go so `kova-go build`
+            # works out-of-the-box with zero environment variables.
+            cp agents/go/go.mod "${STAGE}/${PKG_DIR}/agents/go/"
+            for f in agents/go/*.go; do
+              [[ "$f" == *_test.go ]] && continue
+              cp "$f" "${STAGE}/${PKG_DIR}/agents/go/"
+            done
+            cp agents/go/detection/*.go "${STAGE}/${PKG_DIR}/agents/go/detection/"
+            cp agents/go/internal/toolexec/*.go "${STAGE}/${PKG_DIR}/agents/go/internal/toolexec/"
+
+            tar -czf "release-assets/${PKG_DIR}.tar.gz" -C "${STAGE}" "${PKG_DIR}"
+            rm -rf "${STAGE}"
+          done
+
+      - name: Smoke-test standalone kova-go linux/amd64 tarball
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          TMP="$(mktemp -d)"
+          tar -xzf "release-assets/kova-go-${VERSION}-linux-amd64.tar.gz" -C "$TMP"
+          KOVA_BIN="${TMP}/kova-go-${VERSION}-linux-amd64/bin/kova-go"
+          "$KOVA_BIN" version
+          mkdir -p "${TMP}/app"
+          cat > "${TMP}/app/go.mod" <<'EOF'
+          module example.com/smoke
+          go 1.22
+          EOF
+          cat > "${TMP}/app/main.go" <<'EOF'
+          package main
+          import ("fmt"; "os")
+          func main() { _, _ = os.ReadFile("/nonexistent"); fmt.Println("smoke-ok") }
+          EOF
+          (cd "${TMP}/app" && "$KOVA_BIN" build -o "${TMP}/smoke-bin" .)
+          "${TMP}/smoke-bin" | grep -q "smoke-ok"
+          rm -rf "$TMP"
+
+      - name: Generate SHA256SUMS
+        working-directory: release-assets
+        run: |
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload workflow build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kova-release-${{ steps.ver.outputs.tag }}
+          path: release-assets/*
+
+  docker-image:
+    name: Build & publish kova-server Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute Docker tags
+        id: tags
+        run: |
+          REPO_LOWER="$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${REPO_LOWER}-server"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            VER="${TAG#v}"
+            echo "tags=${IMAGE}:${VER},${IMAGE}:latest" >> "$GITHUB_OUTPUT"
+            echo "push=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tags=${IMAGE}:dryrun" >> "$GITHUB_OUTPUT"
+            echo "push=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build (and push on tag) multi-arch kova-server image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ steps.tags.outputs.push == 'true' }}
+          tags: ${{ steps.tags.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  github-release:
+    name: Publish GitHub Release
+    needs: [build-artifacts, docker-image]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: kova-release-${{ github.ref_name }}
+          path: release-assets
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          python3 - <<'PY'
+          import os, re
+          tag = os.environ["GITHUB_REF_NAME"]
+          ver = tag.lstrip("v")
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+          notes = m.group(1).strip() if m else f"Release {tag}"
+          repo = os.environ["GITHUB_REPOSITORY"].lower()
+          footer = (
+              "\n\n### Container Image\n\n"
+              f"```sh\ndocker run -p 8800:8800 -v kova-data:/data ghcr.io/{repo}-server:{ver}\n```\n\n"
+              "### Verification\n\n"
+              "Verify downloaded files with `sha256sum -c SHA256SUMS`."
+          )
+          open("RELEASE_NOTES.md", "w", encoding="utf-8").write(notes + footer + "\n")
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" release-assets/* --clobber
+            gh release edit "${GITHUB_REF_NAME}" --notes-file RELEASE_NOTES.md
+          else
+            gh release create "${GITHUB_REF_NAME}" release-assets/* \
+              --title "Kova ${GITHUB_REF_NAME}" \
+              --notes-file RELEASE_NOTES.md
+          fi

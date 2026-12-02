@@ -19,9 +19,10 @@ never conflicts with your application's classpath across **Java 11, 17, and 21+*
 <a id="starting-it"></a>
 ## 🚀 Building & starting it
 
-### Build `kova-agent.jar`
+### Download or build `kova-agent.jar`
 
-From this repository (requires JDK 11+ and Maven 3.8+):
+Download the prebuilt shaded `kova-agent.jar` from **[GitHub Releases](https://github.com/javixeneize/kova/releases)**,
+or build from this repository (requires JDK 11+ and Maven 3.8+):
 
 ```sh
 mvn -f agents/java/pom.xml package

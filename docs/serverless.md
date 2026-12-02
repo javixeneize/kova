@@ -33,9 +33,11 @@ All four runtimes have **zero third-party runtime dependencies** (Java bundles B
 ---
 
 <a id="build-layers"></a>
-## 📦 Build Lambda Layers
+## 📦 Download or build Lambda Layers
 
-From the repository root, build reproducible Layer ZIPs into `dist/layers/`:
+Prebuilt `kova-python-layer.zip`, `kova-nodejs-layer.zip`, and `kova-java-layer.zip` archives (with
+`SHA256SUMS`) are published on **[GitHub Releases](https://github.com/javixeneize/kova/releases)**.
+You can also build reproducible Layer ZIPs locally into `dist/layers/`:
 
 ```sh
 # Build all three Layers (builds agents/java/target/kova-agent.jar automatically if missing)
