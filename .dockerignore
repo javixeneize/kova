@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+__pycache__
+*.pyc
+*.pyo
+*.db
+*.db-wal
+*.db-shm
+*.jsonl
+*.sarif
+dist/
+dashboard/node_modules
+agents/node/node_modules
+agents/java/target
+agents/java/examples/spring-boot-demo/target
+.DS_Store

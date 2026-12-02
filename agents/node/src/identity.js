@@ -4,7 +4,7 @@ const pkg = require('../package.json');
 const { detectServerlessPlatform } = require('./config');
 
 const LANGUAGE = 'nodejs';
-const AGENT_VERSION = pkg.version || '0.1.0';
+const AGENT_VERSION = pkg.version || '0.2.0';
 
 function runtime(env = process.env) {
   const base = `node ${process.version}`;

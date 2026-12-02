@@ -31,16 +31,26 @@ python -m iast_server
 It prints where it listens and which database it uses:
 
 ```text
-Kova 0.1.0 on http://localhost:8800 (database: /path/to/iast.db)
+Kova 0.2.0 on http://localhost:8800 (database: /path/to/iast.db)
 ```
 
-| Option | Default | Meaning |
+Or run with **Docker / Docker Compose**:
+
+```sh
+# Official image (or build locally with `docker build -t kova-server .`)
+docker run -p 8800:8800 -v kova-data:/data ghcr.io/javixeneize/kova-server:latest
+
+# Or start the collector + full 4-language demo playground (Python, Node.js, Go, Java):
+docker compose --profile demo up
+```
+
+| Option | Env var / Default | Meaning |
 |---|---|---|
-| `--host` | `127.0.0.1` | Bind address (`0.0.0.0` for a shared server behind a reverse proxy) |
-| `--port` | `8800` | Listen port |
+| `--host` | `IAST_SERVER_HOST`, else `127.0.0.1` | Bind address (`0.0.0.0` for containers or shared servers behind a reverse proxy) |
+| `--port` | `IAST_SERVER_PORT`, else `8800` | Listen port |
 | `--db` | `IAST_SERVER_DB`, else `iast.db` | SQLite database path (created automatically if missing) |
 | `--token` | `IAST_SERVER_TOKEN` | Require `Authorization: Bearer <token>` on agent ingestion endpoints |
-| `--allowed-host` | None | Extra allowed `Host` header value for shared deployments (repeatable) |
+| `--allowed-host` | `IAST_SERVER_ALLOWED_HOSTS` *(comma-separated)* | Extra allowed `Host` header values for container/shared deployments (repeatable) |
 
 Agents point at it with `--collector http://<host>:<port>` (and `--token` when configured). See
 [agent.md](agent.md).

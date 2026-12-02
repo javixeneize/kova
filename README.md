@@ -59,6 +59,18 @@ One agent handles two distinct jobs, separated cleanly in the dashboard:
 <a id="quick-start"></a>
 ## ⚡ Quick start
 
+### Option A — 1-command Docker playground *(all 4 stacks)*
+
+```sh
+# Collector + dashboard on http://localhost:8800, populated with Python, Node.js, Go & Java demos:
+docker compose --profile demo up
+
+# Or start only the collector & dashboard (persisting to a Docker volume):
+docker compose up -d
+```
+
+### Option B — Local Python install
+
 Requires **Python 3.9+** for the collector (`kova-server`):
 
 ```sh
@@ -75,7 +87,7 @@ kova --mode block --collector http://localhost:8800 --service rules-demo -- \
   python tests/fixtures/rules_app.py "GET /file?name=../secret.txt"
 ```
 
-Open **`http://localhost:8800`** to inspect the vulnerability, attack history, endpoint coverage, and attack-surface map.
+Open **`http://localhost:8800`** to inspect the vulnerability, attack history, endpoint coverage, and attack-surface map. Prebuilt artifacts (`kova-agent.jar`, `kova-go` binaries, AWS Lambda Layer ZIPs, and container images) are published on **[GitHub Releases](https://github.com/javixeneize/kova/releases)**.
 
 > 👉 Full hands-on demos for **Java (Spring Boot)**, **Node.js (Express/Fastify)**, **Python**, and **Go (`net/http`/Gin/Lambda)** + live `curl` examples: **[docs/testing.md](docs/testing.md)**.
 

@@ -1,0 +1,159 @@
+# Kova Collector + Multi-Language Demo Playground
+#
+# Start only the collector & dashboard (http://localhost:8800):
+#   docker compose up -d
+#
+# Or launch the full 4-language demo playground (Python, Node.js, Go & Java)
+# so the dashboard populates with live vulnerabilities, blocked attacks & coverage:
+#   docker compose --profile demo up
+
+services:
+  kova-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8800:8800"
+    environment:
+      IAST_SERVER_HOST: "0.0.0.0"
+      IAST_SERVER_PORT: "8800"
+      IAST_SERVER_DB: "/data/iast.db"
+      IAST_SERVER_ALLOWED_HOSTS: "kova-server,localhost,127.0.0.1"
+      # Uncomment to require Bearer auth on agent ingestion:
+      # IAST_SERVER_TOKEN: "change-me"
+    volumes:
+      - kova-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8800/', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+
+  demo-python:
+    profiles: ["demo"]
+    image: python:3.12-slim
+    depends_on:
+      kova-server:
+        condition: service_healthy
+    volumes:
+      - .:/src:ro
+    environment:
+      IAST_COLLECTOR: "http://kova-server:8800"
+      IAST_SERVICE: "python-flask-demo"
+      IAST_OUTPUT: "/dev/null"
+    command:
+      - sh
+      - -ec
+      - |
+        pip install --no-cache-dir -q flask
+        cp -r /src/iast_agent /src/tests /tmp/
+        export PYTHONPATH=/tmp/iast_agent/bootstrap:/tmp
+        IAST_MODE=report python /tmp/tests/fixtures/rules_app.py \
+          'GET /file?name=hello.txt' 'GET /file?name=../secret.txt' \
+          'GET /fetch?url=http://127.0.0.1:9/' \
+          'GET /greet?name=bob' 'GET /greet?name={{7*7}}' \
+          'GET /go?next=https://evil.example/' \
+          'GET /hello?name=<script>alert(1)</script>' \
+          'GET /hash?password=hunter2' 'GET /login'
+        IAST_MODE=block python /tmp/tests/fixtures/rules_app.py \
+          'GET /file?name=../secret.txt' 'GET /greet?name={{7*7}}' 'GET /go?next=https://evil.example/'
+
+  demo-node:
+    profiles: ["demo"]
+    image: node:22-slim
+    depends_on:
+      kova-server:
+        condition: service_healthy
+    volumes:
+      - ./agents/node:/src:ro
+    environment:
+      IAST_COLLECTOR: "http://kova-server:8800"
+      IAST_SERVICE: "node-express-demo"
+      IAST_OUTPUT: "/dev/null"
+    command:
+      - sh
+      - -ec
+      - |
+        cp -r /src /tmp/kova-node
+        cd /tmp/kova-node
+        npm install --no-audit --no-fund --silent
+        node bin/kova-node.js --mode report --collector http://kova-server:8800 --service node-express-demo -- \
+          node examples/express-demo.js \
+          'GET /file?name=hello.txt' 'GET /file?name=../secret.txt' \
+          'GET /ping?host=localhost;id' 'GET /redirect?next=https://evil.example/' \
+          'GET /greet?name=<script>alert(1)</script>' 'GET /hash?password=hunter2' 'GET /login'
+        node bin/kova-node.js --mode block --collector http://kova-server:8800 --service node-express-demo -- \
+          node examples/express-demo.js \
+          'GET /file?name=../secret.txt' 'GET /ping?host=localhost;id' 'GET /redirect?next=https://evil.example/'
+
+  demo-go:
+    profiles: ["demo"]
+    image: golang:1.23-alpine
+    depends_on:
+      kova-server:
+        condition: service_healthy
+    volumes:
+      - ./agents/go:/src:ro
+    environment:
+      IAST_COLLECTOR: "http://kova-server:8800"
+      IAST_SERVICE: "go-nethttp-demo"
+      IAST_OUTPUT: "/dev/null"
+      IAST_FLUSH_ON_REQUEST: "1"
+    command:
+      - sh
+      - -ec
+      - |
+        cp -r /src /tmp/kova-go
+        go build -C /tmp/kova-go -o /usr/local/bin/kova-go ./cmd/kova-go
+        export KOVA_GO_AGENT_DIR=/tmp/kova-go
+        cd /tmp/kova-go/examples/nethttp-demo
+        kova-go build -o /tmp/nethttp-demo .
+        IAST_MODE=report /tmp/nethttp-demo \
+          'GET /users/safe?name=%27%20OR%20%271%27=%271' \
+          'GET /users?name=alice' 'GET /users?name=%27%20OR%20%271%27=%271' \
+          'GET /file?name=hello.txt' 'GET /file?name=../../etc/passwd' \
+          'GET /ping?host=localhost%3Bid' \
+          'GET /fetch?url=http://169.254.169.254/latest/meta-data/' \
+          'GET /render?tpl=%7B%7B.Secret%7D%7D' \
+          'GET /greet?name=%3Cscript%3Ealert(1)%3C/script%3E' \
+          'GET /redirect?next=https://evil.example/phish' \
+          'GET /hash?password=hunter2pass' 'GET /login'
+        IAST_MODE=block /tmp/nethttp-demo \
+          'GET /users?name=%27%20OR%20%271%27=%271' \
+          'GET /file?name=../../etc/passwd' \
+          'GET /ping?host=localhost%3Bid' \
+          'GET /fetch?url=http://169.254.169.254/latest/meta-data/'
+
+  demo-java:
+    profiles: ["demo"]
+    image: maven:3.9-eclipse-temurin-21-alpine
+    depends_on:
+      kova-server:
+        condition: service_healthy
+    volumes:
+      - ./agents/java:/src:ro
+    environment:
+      IAST_COLLECTOR: "http://kova-server:8800"
+      IAST_SERVICE: "java-spring-demo"
+      IAST_OUTPUT: "/dev/null"
+    command:
+      - sh
+      - -ec
+      - |
+        cp -r /src /tmp/kova-java
+        mvn -B -q -f /tmp/kova-java/pom.xml package -DskipTests
+        mvn -B -q -f /tmp/kova-java/examples/spring-boot-demo/pom.xml package -DskipTests
+        IAST_MODE=report java -javaagent:/tmp/kova-java/target/kova-agent.jar \
+          -jar /tmp/kova-java/examples/spring-boot-demo/target/spring-boot-demo.jar \
+          'GET /users/42' 'GET /users/safe?name=%27%20OR%20%271%27=%271' \
+          'GET /users?name=alice' 'GET /users?name=%27%20OR%20%271%27=%271' \
+          'GET /file?name=../../etc/passwd' 'GET /ping?host=localhost;id' \
+          'GET /spel?expr=T(java.lang.Runtime).getRuntime()'
+        IAST_MODE=block java -javaagent:/tmp/kova-java/target/kova-agent.jar \
+          -jar /tmp/kova-java/examples/spring-boot-demo/target/spring-boot-demo.jar \
+          'GET /users?name=%27%20OR%20%271%27=%271' \
+          'GET /file?name=../../etc/passwd' 'GET /ping?host=localhost;id'
+
+volumes:
+  kova-data:

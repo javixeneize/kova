@@ -232,6 +232,37 @@ jobs:
       - name: Build & verify Python, Node.js, and Java Lambda Layer ZIPs E2E
         run: python3 serverless/verify-layers-e2e.py
 
+  # 7b. Verify official kova-server Dockerfile & multi-language docker-compose.yml playground.
+  docker-smoke:
+    name: Docker image & Compose config smoke check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate docker-compose.yml syntax (default & demo profile)
+        run: |
+          docker compose config --quiet
+          docker compose --profile demo config --quiet
+      - name: Build kova-server image and verify health + Host header ingestion
+        run: |
+          set -euo pipefail
+          docker build -t kova-server:ci .
+          docker run -d --name kova-smoke -p 8800:8800 \
+            -e IAST_SERVER_ALLOWED_HOSTS="kova-server,localhost,127.0.0.1" \
+            kova-server:ci
+          trap 'docker logs kova-smoke || true; docker rm -f kova-smoke || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8800/ >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:8800/ | grep -qi "kova"
+          curl -fsS -X POST http://127.0.0.1:8800/api/findings \
+            -H "Host: kova-server:8800" \
+            -H "Content-Type: application/json" \
+            -d '[]' | grep -q '"new"'
+          echo "Docker kova-server smoke check passed!"
+
   # 8. Docs link/anchor integrity and CLI SARIF 2.1.0 smoke test.
   docs-and-sarif:
     name: Docs links & SARIF smoke check
