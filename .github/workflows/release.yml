@@ -39,6 +39,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
+          cache: false
 
       - name: Determine release version
         id: ver
@@ -58,7 +59,7 @@ jobs:
       - name: Build Vue 3 dashboard bundle
         working-directory: dashboard
         run: |
-          npm ci --no-audit --no-fund
+          npm install --no-audit --no-fund
           npm run build
 
       - name: Build Python wheel and sdist
