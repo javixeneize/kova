@@ -26,6 +26,7 @@
   <a href="#attach-agent">Attach an agent</a> ·
   <a href="#dashboard">Dashboard</a> ·
   <a href="#what-it-catches">Rules & CI</a> ·
+  <a href="#performance">Low latency</a> ·
   <a href="#docs">Docs</a>
 </p>
 
@@ -149,6 +150,22 @@ kova --fail-on high --sarif kova.sarif -- python -m pytest tests/integration
 ```
 
 See the full rule matrix in **[docs/agent.md#what-it-detects](docs/agent.md#what-it-detects)** and GitHub Actions / Docker / Kubernetes examples in each agent guide.
+
+<a id="performance"></a>
+## 🚀 Low latency & overhead
+
+Kova is built for **sub-millisecond overhead** in live traffic — lazy source extraction, substring fast-paths before tokenizing, linear-time `O(n)` regexes (tested against 50 KB hostile inputs), bounded body caps (256 KB request / 512 KB response), in-memory finding deduplication, and non-blocking async telemetry batching with strict fail-open guarantees.
+
+| Scenario | Typical added latency | Notes |
+|---|---|---|
+| **Standard API request** *(JSON, no triggered sinks)* | **~0.01 – 0.1 ms** | Context binding only; sources stay lazy until a sink runs. |
+| **Parameterized SQL query** (`?` / `$1`) | **~0.06 µs / query** | Fast-path skips tokenization when request input is absent from the SQL string. |
+| **Concatenated SQL / sink inspection** | **~0.01 – 0.5 ms** | Linear lexical tokenization; stack-trace capture runs only once per unique finding. |
+| **RASP `block` mode on HTML / gzip responses** | **~0.5 – 3 ms** | Buffers `text/html` up to 512 KB (decompressing `gzip`) to swap XSS for `403`. JSON, binaries, and streams pass unbuffered. |
+| **AWS Lambda / FaaS** (`IAST_FLUSH_ON_REQUEST=1`) | **1 VPC RTT (~3 – 15 ms)** | Synchronous freeze-safe flush when sending new hits/findings; strictly capped by `IAST_FLUSH_TIMEOUT_MS` (fail-open). |
+| **Process startup *(cold start only)*** | **Go ~0 ms · Py/Node ~20–80 ms · Java ~0.3–1 s** | Go rewrites at compile time (`kova-go build`); Java transforms classes once at JVM startup. |
+
+> For lowest latency in production, keep `kova-server` in the same region/VPC and set `IAST_OUTPUT=/dev/null` to avoid local JSONL disk writes.
 
 <a id="docs"></a>
 ## 📚 Documentation
