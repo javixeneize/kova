@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/javixeneize/kova/spec/protocol/webhook.schema.json",
+  "title": "Kova generic webhook notification payload",
+  "description": "JSON payload sent by kova-server to generic webhooks on finding.new, attack.exploited, attack.blocked, and webhook.test events. Signed with HMAC-SHA256 in the X-Kova-Signature-256 header when a secret is configured.",
+  "type": "object",
+  "required": [
+    "version",
+    "delivery_id",
+    "event",
+    "sent_at",
+    "finding"
+  ],
+  "properties": {
+    "version": {
+      "const": "1",
+      "description": "Webhook payload schema version."
+    },
+    "delivery_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Unique delivery UUID (matches the X-Kova-Delivery header)."
+    },
+    "event": {
+      "enum": [
+        "finding.new",
+        "attack.exploited",
+        "attack.blocked",
+        "webhook.test"
+      ],
+      "description": "Alert trigger type (matches the X-Kova-Event header)."
+    },
+    "sent_at": {
+      "type": "string",
+      "description": "UTC ISO-8601 timestamp when the webhook notification was formatted."
+    },
+    "is_new": {
+      "type": "boolean",
+      "description": "True when this event came from the first time the finding fingerprint was seen."
+    },
+    "reopened": {
+      "type": "boolean",
+      "description": "True when a previously fixed finding reappeared."
+    },
+    "dashboard_url": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Clickable deep link into the Kova dashboard when IAST_SERVER_PUBLIC_URL / --public-url is configured."
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "service",
+        "rule",
+        "severity",
+        "kind",
+        "blocked",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "service": {
+          "type": "string"
+        },
+        "environment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "framework": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "type": "string"
+        },
+        "cwe": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "exploit",
+            "vulnerable"
+          ]
+        },
+        "blocked": {
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "open",
+            "fixed",
+            "false_positive",
+            "accepted"
+          ]
+        },
+        "occurrences": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "message": {
+          "type": "string"
+        },
+        "request": {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "source": {
+          "type": "object",
+          "properties": {
+            "origin": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "sink": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sink_value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "location": {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "line": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "function": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

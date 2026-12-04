@@ -19,6 +19,7 @@ import { SEVERITIES, SEVERITY, STATUSES, exploitedAttacks, rule } from './format
 import { applyTheme, savedTheme } from './theme'
 import { readUrlState, writeUrlState } from './urlState'
 import AppOverview from './components/AppOverview.vue'
+import AlertsView from './components/AlertsView.vue'
 import AppsHome from './components/AppsHome.vue'
 import AttacksView from './components/AttacksView.vue'
 import ConfirmModal from './components/ConfirmModal.vue'
@@ -46,6 +47,7 @@ const VIEW_LABELS = {
   endpoints: 'Endpoints',
   map: 'Map',
   policy: 'Protection',
+  alerts: 'Alerts',
   stream: 'Live',
 }
 
@@ -145,6 +147,7 @@ const tabs = computed(() => {
       { id: 'endpoints', label: 'Endpoints', icon: 'list', count: map ? map.stats.endpoints : null },
       { id: 'map', label: 'Map', icon: 'network' },
       { id: 'policy', label: 'Protection', icon: 'sliders' },
+      { id: 'alerts', label: 'Alerts', icon: 'bell' },
       liveTab,
     ]
   }
@@ -156,6 +159,7 @@ const tabs = computed(() => {
       alert: services.value.some((s) => exploitedAttacks(s) > 0),
     },
     { id: 'policy', label: 'Protection', icon: 'sliders' },
+    { id: 'alerts', label: 'Alerts', icon: 'bell' },
     liveTab,
   ]
 })
@@ -921,6 +925,15 @@ onBeforeUnmount(() => {
           :service="inApp ? filters.service : ''"
           :now="now"
           @open-app="openApp"
+        />
+
+        <!-- Alerts: real-time webhooks (Slack, Discord, Teams, HMAC-SHA256 generic) -->
+        <AlertsView
+          v-else-if="view === 'alerts'"
+          :service="inApp ? filters.service : ''"
+          :services="services"
+          :environments="environments"
+          :now="now"
         />
 
         <!-- Map: the routes, the sinks they reach and the attacks on them -->

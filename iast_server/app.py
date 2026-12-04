@@ -20,6 +20,7 @@ from werkzeug.security import safe_join
 
 from . import __version__
 from .store import InvalidFinding, Store, policy_etag
+from .webhooks import WEBHOOK_EVENTS, WEBHOOK_KINDS, WebhookDispatcher
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -30,15 +31,21 @@ _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
 
 
 def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_hosts: Iterable[str] = (),
-               static_dir: str = STATIC_DIR) -> Flask:
+               static_dir: str = STATIC_DIR, public_url: str = "",
+               allow_private_webhooks: bool = False, env_webhook: Optional[dict] = None) -> Flask:
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
     store = Store(db_path)
     pulse = Pulse()
+    webhooks = WebhookDispatcher(store, public_url=public_url, allow_private=allow_private_webhooks)
     stream_slots = threading.BoundedSemaphore(_MAX_STREAMS)
     atexit.register(pulse.stop)
+    atexit.register(webhooks.stop)
     app.extensions["iast_store"] = store
     app.extensions["iast_pulse"] = pulse
+    app.extensions["iast_webhooks"] = webhooks
+    if env_webhook:
+        store.upsert_env_webhook("default", env_webhook, allow_private=allow_private_webhooks)
     hosts = _LOCAL_HOSTS | {_hostname(h) for h in allowed_hosts if h.strip()}
 
     @app.before_request
@@ -65,9 +72,12 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
             return jsonify(error="send a finding, or a list of findings, as JSON"), 400
         if len(items) > _MAX_BATCH:
             return jsonify(error=f"at most {_MAX_BATCH} findings per request"), 400
-        result = store.ingest_many(items)
+        collected: List[dict] = []
+        result = store.ingest_many(items, collected=collected)
         if result["new"] or result["updated"]:
             pulse.beat()
+        if collected:
+            webhooks.notify(collected)
         return jsonify(result)
 
     @app.post("/api/routes")
@@ -281,6 +291,70 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
             return jsonify(error=str(exc)), 400
         pulse.beat()
         return jsonify(detail)
+
+    @app.get("/api/webhooks")
+    def list_webhooks():
+        return jsonify({
+            "webhooks": store.list_webhooks(),
+            "events": list(WEBHOOK_EVENTS),
+            "kinds": list(WEBHOOK_KINDS),
+            "allow_private_webhooks": allow_private_webhooks,
+            "public_url": webhooks.public_url,
+        })
+
+    @app.post("/api/webhooks")
+    def create_webhook():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="send a webhook JSON object"), 400
+        try:
+            created = store.create_webhook(body, allow_private=allow_private_webhooks)
+        except InvalidFinding as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(created), 201
+
+    @app.get("/api/webhooks/<int:webhook_id>")
+    def get_webhook(webhook_id: int):
+        hook = store.get_webhook(webhook_id, include_deliveries=True)
+        return jsonify(hook) if hook else (jsonify(error="not found"), 404)
+
+    @app.put("/api/webhooks/<int:webhook_id>")
+    def update_webhook(webhook_id: int):
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="send a webhook JSON object"), 400
+        try:
+            updated = store.update_webhook(webhook_id, body, allow_private=allow_private_webhooks)
+        except InvalidFinding as exc:
+            return jsonify(error=str(exc)), 400
+        if updated is None:
+            return jsonify(error="not found"), 404
+        webhooks.clear_cooldowns(webhook_id)
+        return jsonify(updated)
+
+    @app.delete("/api/webhooks/<int:webhook_id>")
+    def delete_webhook(webhook_id: int):
+        deleted = store.delete_webhook(webhook_id)
+        if not deleted:
+            return jsonify(error="not found"), 404
+        webhooks.clear_cooldowns(webhook_id)
+        return jsonify({"deleted": True})
+
+    @app.post("/api/webhooks/<int:webhook_id>/test")
+    def test_webhook(webhook_id: int):
+        if not request.is_json:
+            return jsonify(error="send a JSON request"), 400
+        result = webhooks.send_test(webhook_id)
+        if result is None:
+            return jsonify(error="not found"), 404
+        return jsonify(result)
+
+    @app.get("/api/webhooks/<int:webhook_id>/deliveries")
+    def list_webhook_deliveries(webhook_id: int):
+        if store.get_webhook(webhook_id) is None:
+            return jsonify(error="not found"), 404
+        limit = request.args.get("limit", 20, type=int) or 20
+        return jsonify({"deliveries": store.list_webhook_deliveries(webhook_id, limit=limit)})
 
     @app.get("/api/activity")
     def activity():

@@ -9,8 +9,14 @@ from typing import List, Optional
 
 from . import __version__
 from .app import create_app
+from .store import InvalidFinding
 
 _LOCAL = ("127.0.0.1", "localhost", "::1")
+_TRUTHY = {"1", "true", "yes", "on"}
+
+
+def _env_bool(name: str) -> bool:
+    return (os.environ.get(name) or "").strip().lower() in _TRUTHY
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -24,6 +30,21 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="token agents must send as 'Authorization: Bearer'; also read from IAST_SERVER_TOKEN")
     parser.add_argument("--allowed-host", action="append", default=[],
                         help="another Host name to accept, e.g. iast.example.internal (repeatable; also IAST_SERVER_ALLOWED_HOSTS)")
+    parser.add_argument("--public-url", default=os.environ.get("IAST_SERVER_PUBLIC_URL", ""),
+                        help="external dashboard URL for clickable links inside webhook alerts (also IAST_SERVER_PUBLIC_URL)")
+    parser.add_argument("--webhook-url", default=os.environ.get("IAST_SERVER_WEBHOOK_URL", ""),
+                        help="seed/sync a real-time alert webhook URL (Slack, Discord, Teams, or generic; also IAST_SERVER_WEBHOOK_URL)")
+    parser.add_argument("--webhook-type", default=os.environ.get("IAST_SERVER_WEBHOOK_TYPE", "auto"),
+                        help="webhook format: auto, slack, discord, teams, or generic (default: auto)")
+    parser.add_argument("--webhook-secret", default=os.environ.get("IAST_SERVER_WEBHOOK_SECRET"),
+                        help="HMAC-SHA256 signing secret for the seeded webhook (also IAST_SERVER_WEBHOOK_SECRET)")
+    parser.add_argument("--webhook-min-severity", default=os.environ.get("IAST_SERVER_WEBHOOK_MIN_SEVERITY", "high"),
+                        help="minimum severity for the seeded webhook: critical, high, medium, low (default: high)")
+    parser.add_argument("--webhook-events", default=os.environ.get("IAST_SERVER_WEBHOOK_EVENTS", "finding.new,attack.exploited"),
+                        help="comma-separated events for the seeded webhook (default: finding.new,attack.exploited)")
+    parser.add_argument("--allow-private-webhooks", action="store_true",
+                        default=_env_bool("IAST_SERVER_ALLOW_PRIVATE_WEBHOOKS"),
+                        help="allow webhooks targeting loopback/private network addresses (also IAST_SERVER_ALLOW_PRIVATE_WEBHOOKS=1)")
     args = parser.parse_args(argv)
 
     env_hosts = [h.strip() for h in os.environ.get("IAST_SERVER_ALLOWED_HOSTS", "").split(",") if h.strip()]
@@ -36,9 +57,32 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not allowed_hosts:
             sys.stderr.write("kova-server: add --allowed-host with the name people will use to open the dashboard.\n")
 
+    env_webhook = None
+    if (args.webhook_url or "").strip():
+        env_webhook = {
+            "url": args.webhook_url.strip(),
+            "kind": (args.webhook_type or "auto").strip().lower(),
+            "secret": args.webhook_secret,
+            "min_severity": (args.webhook_min_severity or "high").strip().lower(),
+            "events": [e.strip() for e in (args.webhook_events or "").split(",") if e.strip()],
+            "enabled": True,
+        }
+
     from werkzeug.serving import run_simple
 
-    app = create_app(args.db, token=args.token, allowed_hosts=allowed_hosts)
+    try:
+        app = create_app(
+            args.db,
+            token=args.token,
+            allowed_hosts=allowed_hosts,
+            public_url=args.public_url,
+            allow_private_webhooks=args.allow_private_webhooks,
+            env_webhook=env_webhook,
+        )
+    except InvalidFinding as exc:
+        sys.stderr.write(f"kova-server: invalid webhook configuration: {exc}\n")
+        return 2
+
     shown = "localhost" if args.host in _LOCAL else args.host
     print(f"Kova {__version__} on http://{shown}:{args.port} (database: {os.path.abspath(args.db)})",
           flush=True)
@@ -46,6 +90,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         run_simple(args.host, args.port, app, threaded=True)
     finally:
         app.extensions["iast_pulse"].stop()
+        app.extensions["iast_webhooks"].stop()
     return 0
 
 
