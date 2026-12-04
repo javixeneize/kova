@@ -26,20 +26,25 @@ type responseVectorFile struct {
 }
 
 type responseVector struct {
-	ID        string `json:"id"`
-	Sink      string `json:"sink"`
-	Body      string `json:"body"`
-	Input     string `json:"input"`
-	Location  string `json:"location"`
-	Host      string `json:"host"`
-	SetCookie string `json:"set_cookie"`
-	HTTPS     bool   `json:"https"`
-	Expect    string `json:"expect"`
+	ID               string `json:"id"`
+	Sink             string `json:"sink"`
+	Body             string `json:"body"`
+	Input            string `json:"input"`
+	Location         string `json:"location"`
+	Host             string `json:"host"`
+	SetCookie        string `json:"set_cookie"`
+	HTTPS            bool   `json:"https"`
+	Origin           string `json:"origin"`
+	AllowOrigin      string `json:"allow_origin"`
+	AllowCredentials bool   `json:"allow_credentials"`
+	Token            string `json:"token"`
+	Status           int    `json:"status"`
+	Expect           string `json:"expect"`
 }
 
 func TestResponseVectorsConformance(t *testing.T) {
 	vecDir := filepath.Join("..", "..", "spec", "vectors")
-	files := []string{"reflected-xss.json", "open-redirect.json", "insecure-cookie.json"}
+	files := []string{"reflected-xss.json", "open-redirect.json", "insecure-cookie.json", "cors-misconfiguration.json", "insecure-jwt.json"}
 
 	for _, name := range files {
 		raw, err := os.ReadFile(filepath.Join(vecDir, name))
@@ -69,6 +74,10 @@ func TestResponseVectorsConformance(t *testing.T) {
 					f = CheckOpenRedirect(rc, v.Location, v.Host, nil, true)
 				case "cookie":
 					f = CheckSetCookie(rc, v.SetCookie, v.HTTPS, nil)
+				case "cors":
+					f = CheckCORS(rc, v.AllowOrigin, v.AllowCredentials, v.Host, nil, true, v.Origin)
+				case "jwt":
+					f = CheckJWT(rc, v.Status, nil, true, v.Token)
 				default:
 					t.Fatalf("unknown response sink %q", v.Sink)
 				}

@@ -1,0 +1,108 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "cors-misconfiguration",
+  "cwe": "CWE-942",
+  "about": "Reflecting an untrusted cross-site Origin or trusting 'null' alongside Access-Control-Allow-Credentials: true is an exploit; wildcard '*' with credentials is a misconfiguration; public wildcard CORS without credentials and same-site SPA origins are safe.",
+  "vectors": [
+    {
+      "id": "cors-reflected-cross-site-creds",
+      "about": "Cross-site Origin reflected verbatim with Access-Control-Allow-Credentials: true",
+      "sink": "cors",
+      "origin": "https://evil.example",
+      "host": "api.app.example",
+      "allow_origin": "https://evil.example",
+      "allow_credentials": true,
+      "expect": "exploit"
+    },
+    {
+      "id": "cors-prefix-bypass-creds",
+      "about": "Prefix-match bypass domain (api.app.example.evil.com) reflected with credentials",
+      "sink": "cors",
+      "origin": "https://api.app.example.evil.com",
+      "host": "api.app.example",
+      "allow_origin": "https://api.app.example.evil.com",
+      "allow_credentials": true,
+      "expect": "exploit"
+    },
+    {
+      "id": "cors-null-origin-creds",
+      "about": "Trusting 'null' origin with credentials enables sandboxed iframe data theft",
+      "sink": "cors",
+      "origin": "null",
+      "host": "api.app.example",
+      "allow_origin": "null",
+      "allow_credentials": true,
+      "expect": "exploit"
+    },
+    {
+      "id": "cors-wildcard-with-creds",
+      "about": "Wildcard Access-Control-Allow-Origin: * combined with Access-Control-Allow-Credentials: true",
+      "sink": "cors",
+      "origin": "https://evil.example",
+      "host": "api.app.example",
+      "allow_origin": "*",
+      "allow_credentials": true,
+      "expect": "vulnerable"
+    },
+    {
+      "id": "cors-wildcard-no-creds-safe",
+      "about": "Public API returning Access-Control-Allow-Origin: * without credentials is safe",
+      "sink": "cors",
+      "origin": "https://evil.example",
+      "host": "api.app.example",
+      "allow_origin": "*",
+      "allow_credentials": false,
+      "expect": "none"
+    },
+    {
+      "id": "cors-same-origin-creds-safe",
+      "about": "Same-origin request with credentials is safe",
+      "sink": "cors",
+      "origin": "https://api.app.example",
+      "host": "api.app.example",
+      "allow_origin": "https://api.app.example",
+      "allow_credentials": true,
+      "expect": "none"
+    },
+    {
+      "id": "cors-same-site-subdomain-creds-safe",
+      "about": "Sibling subdomain on the same registrable site (web.app.example -> api.app.example) is safe",
+      "sink": "cors",
+      "origin": "https://web.app.example",
+      "host": "api.app.example",
+      "allow_origin": "https://web.app.example",
+      "allow_credentials": true,
+      "expect": "none"
+    },
+    {
+      "id": "cors-localhost-dev-safe",
+      "about": "Local development cross-port origin on localhost is safe",
+      "sink": "cors",
+      "origin": "http://localhost:3000",
+      "host": "localhost:8000",
+      "allow_origin": "http://localhost:3000",
+      "allow_credentials": true,
+      "expect": "none"
+    },
+    {
+      "id": "cors-static-allowlist-mismatch-safe",
+      "about": "Static trusted allowlist header that does not reflect the attacker's Origin is safe",
+      "sink": "cors",
+      "origin": "https://evil.example",
+      "host": "api.app.example",
+      "allow_origin": "https://trusted-partner.example",
+      "allow_credentials": true,
+      "expect": "none"
+    },
+    {
+      "id": "cors-reflected-no-creds-safe",
+      "about": "Cross-site Origin reflected without credentials does not expose authenticated browser cookies",
+      "sink": "cors",
+      "origin": "https://evil.example",
+      "host": "api.app.example",
+      "allow_origin": "https://evil.example",
+      "allow_credentials": false,
+      "expect": "none"
+    }
+  ]
+}

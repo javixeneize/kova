@@ -34,4 +34,8 @@ RULES: Dict[str, Rule] = {
                            "Request input changes an LDAP search filter or DN."),
     "xxe": Rule("XML external entities", 611, "critical",
                 "Request XML is parsed with external entities resolved, so it can read files or reach other hosts."),
+    "cors-misconfiguration": Rule("CORS misconfiguration", 942, "high",
+                                  "Access-Control-Allow-Origin reflects an untrusted origin or 'null' with credentials enabled."),
+    "insecure-jwt": Rule("Insecure JWT", 347, "critical",
+                         "Application accepted an unsigned/alg:none JWT, untrusted key header, or weak HMAC signing secret."),
 }

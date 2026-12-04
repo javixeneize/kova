@@ -194,4 +194,31 @@ settings.language = String(language ?? settings.language)`,
       'Run Node.js with --disable-proto=delete, and keep lodash and other merge libraries up to date.',
     ],
   },
+  'cors-misconfiguration': {
+    summary: 'Never reflect untrusted Origin headers or trust "null" with credentials: true. Restrict CORS to an explicit allowlist of trusted origins.',
+    vulnerable: `app.use(cors({ origin: true, credentials: true })) // reflects any Origin!`,
+    safe: `const ALLOWED = new Set(['https://app.example.com'])
+app.use(cors({
+  origin: (origin, cb) => cb(null, Boolean(origin && ALLOWED.has(origin))),
+  credentials: true,
+}))`,
+    checklist: [
+      'Use an exact Set/allowlist of trusted origins instead of origin: true or regex prefix matching.',
+      'Never allow Origin: null or pair Access-Control-Allow-Origin: * with credentials: true.',
+      'Always send Vary: Origin when returning dynamic Access-Control-Allow-Origin headers.',
+    ],
+  },
+  'insecure-jwt': {
+    summary: 'Always verify JWT signatures with jwt.verify() and an explicit algorithms allowlist; never trust jwt.decode() for authentication or weak HMAC secrets.',
+    vulnerable: `const claims = jwt.decode(token) // skips signature verification!
+// or: jwt.verify(token, 'secret')`,
+    safe: `const claims = jwt.verify(token, process.env.JWT_SECRET, {
+  algorithms: ['HS256'], // explicit allowlist; rejects alg: "none"
+})`,
+    checklist: [
+      'Use jwt.verify() with an explicit algorithms array (never jwt.decode() for auth decisions).',
+      'Store a high-entropy 32+ byte secret (or RS256/ES256 keypair) in environment secrets.',
+      'Ignore untrusted jwk, jku, x5u headers and map kid only through an in-memory allowlist.',
+    ],
+  },
 }

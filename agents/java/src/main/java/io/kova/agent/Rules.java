@@ -45,6 +45,10 @@ public final class Rules {
                 "Request input changes an LDAP search filter, DN, or JNDI lookup."));
         m.put("xxe", new Rule("XML external entities", 611, "critical",
                 "Request XML is parsed with external entities resolved, so it can read files or reach other hosts."));
+        m.put("cors-misconfiguration", new Rule("CORS misconfiguration", 942, "high",
+                "Access-Control-Allow-Origin reflects an untrusted origin or 'null' with credentials enabled."));
+        m.put("insecure-jwt", new Rule("Insecure JWT", 347, "critical",
+                "Application accepted an unsigned/alg:none JWT, untrusted key header, or weak HMAC signing secret."));
         ALL = Collections.unmodifiableMap(m);
     }
 

@@ -258,6 +258,8 @@ Launcher flags populate these environment variables; when running without `kova`
 | `open-redirect` (CWE-601) | medium | Response `Location` header | Input sends the browser off-site (including backslash/whitespace tricks like `https://evil.com\@host`) or to `javascript:`/`data:`/`vbscript:` | Input controls an on-site redirect target |
 | `weak-hash` (CWE-328) | medium | `hashlib.md5`, `hashlib.sha1`, `hashlib.new` | — | Request input hashed with MD5/SHA-1 (value redacted) |
 | `insecure-cookie` (CWE-1004) | medium | Response `Set-Cookie` headers | — | Cookie missing `HttpOnly`, `SameSite`, or `Secure` over HTTPS (deletion cookies with `Max-Age=0` are ignored) |
+| `cors-misconfiguration` (CWE-942) | high | Response CORS headers (`Access-Control-Allow-Origin` + `Credentials: true`) | Untrusted cross-site `Origin` reflected or `'null'` allowed with `Access-Control-Allow-Credentials: true` (same-site SPAs & public `*` without credentials are safe) | Wildcard `*` combined with `Access-Control-Allow-Credentials: true` |
+| `insecure-jwt` (CWE-347) | critical | `Authorization: Bearer` & cookie JWTs on accepted (`2xx`/`3xx`) responses | App accepts an `alg: "none"` or unsigned JWT, embedded `jwk`, remote `jku`/`x5u`, or path-traversal/SQLi `kid` (rejected `401`/`403` tokens are safe; raw tokens are redacted) | App accepts an `HS256`/`HS384`/`HS512` JWT signed with a mathematically verified well-known weak secret |
 
 ### Detection & safety details
 

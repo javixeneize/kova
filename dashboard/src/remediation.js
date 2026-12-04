@@ -31,6 +31,8 @@ const OWASP = {
   'reflected-xss': 'A03:2021 Injection',
   'insecure-cookie': 'A05:2021 Security Misconfiguration',
   'prototype-pollution': 'A08:2021 Software and Data Integrity Failures',
+  'cors-misconfiguration': 'A05:2021 Security Misconfiguration',
+  'insecure-jwt': 'A07:2021 Identification and Authentication Failures',
 }
 
 // The guide for a rule, for a finding in `language` (as the collector names it: "nodejs"). Says

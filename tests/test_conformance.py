@@ -124,11 +124,20 @@ def _cookie(ctx, v):
             for name, attributes in responses._set_cookies([("Set-Cookie", v["set_cookie"])])]
 
 
+def _cors(ctx, v):
+    return [responses._cors(ctx, v["allow_origin"], bool(v["allow_credentials"]), v["host"], None, True,
+                            req_origin=v["origin"])]
+
+
+def _jwt(ctx, v):
+    return [responses._jwt(ctx, int(v["status"]), None, True, explicit_token=v["token"])]
+
+
 SINKS = {
     "sql": _sql, "shell": _shell, "argv": _argv, "path": _path, "fetch": _fetch, "code": _code,
     "template": _template, "regex": _regex, "mongo": _mongo, "ldap-filter": _ldap_filter,
     "ldap-dn": _ldap_dn, "xml": _xml, "deserialize": _deserialize, "hash": _hash,
-    "redirect": _redirect, "html": _html, "cookie": _cookie,
+    "redirect": _redirect, "html": _html, "cookie": _cookie, "cors": _cors, "jwt": _jwt,
 }
 
 

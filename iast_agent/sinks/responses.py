@@ -12,7 +12,7 @@ from typing import List, Optional, Sequence, Tuple
 
 from .. import log
 from ..context import RequestContext, Source, busy, current, guard
-from ..detection import url
+from ..detection import api_security, url
 from . import emit
 
 _REDIRECT = {
@@ -62,6 +62,13 @@ def inspect(status: int, headers: Sequence[Tuple[str, str]], body: Optional[str]
                 findings.append(_redirect(ctx, target, own_host, location, blockable))
             for name, attributes in (cookies if cookies is not None else _set_cookies(headers)):
                 findings.append(_cookie(ctx, name, attributes, secure, location))
+            acao = _header(headers, "access-control-allow-origin")
+            if acao:
+                acac = (_header(headers, "access-control-allow-credentials") or "").strip().lower() == "true"
+                if acac:
+                    findings.append(_cors(ctx, acao, True, own_host, location, blockable))
+            if 200 <= status < 400:
+                findings.append(_jwt(ctx, status, location, blockable))
             if body:
                 findings.append(_reflection(ctx, body, location, blockable))
     except Exception:
@@ -139,3 +146,50 @@ def _reflection(ctx: RequestContext, body: str, location, blockable: bool) -> Op
     index = body.find(best.value)
     snippet = body[max(0, index - 80): index + len(best.value) + 80]
     return emit(ctx, _XSS, "HTML response", snippet, best, location=location, blockable=blockable)
+
+
+def _cors(ctx: RequestContext, allow_origin: str, allow_credentials: bool, own_host: str,
+          location, blockable: bool, req_origin: Optional[str] = None) -> Optional[dict]:
+    origin_src = None
+    if req_origin is None:
+        for src in ctx.sources:
+            if src.origin == "header" and src.name.lower() == "origin":
+                origin_src = src
+                req_origin = src.value
+                break
+    else:
+        origin_src = Source("header", "Origin", req_origin)
+    verdict = api_security.classify_cors(req_origin or "", own_host, allow_origin, allow_credentials)
+    if verdict is None:
+        return None
+    kind, message = verdict
+    rule = ("cors-misconfiguration", 942, kind, "high", message)
+    shown = f"Access-Control-Allow-Origin: {allow_origin}; Access-Control-Allow-Credentials: true"
+    source = origin_src if origin_src is not None else Source("header", "Origin", req_origin or "")
+    return emit(ctx, rule, "CORS response headers", shown, source, location=location,
+                blockable=blockable and kind == "exploit", repeat=kind == "exploit")
+
+
+def _jwt(ctx: RequestContext, status: int, location, blockable: bool,
+         explicit_token: Optional[str] = None) -> Optional[dict]:
+    if status < 200 or status >= 400:
+        return None
+    candidates = []
+    if explicit_token is not None:
+        candidates.append((Source("header", "Authorization", explicit_token), explicit_token))
+    else:
+        for src in ctx.sources:
+            if (src.origin == "header" and src.name.lower() == "authorization") or src.origin == "cookie":
+                if "eyJ" in src.value and src.value.count(".") >= 2:
+                    candidates.append((src, src.value))
+    for src, raw in candidates:
+        verdict = api_security.classify_jwt(raw, status)
+        if verdict is None:
+            continue
+        kind, message, summary = verdict
+        rule = ("insecure-jwt", 347, kind, "high", message)
+        # Never record the raw JWT bearer token or user claims in findings telemetry.
+        redacted_src = Source(src.origin, src.name, f"<{summary}>")
+        return emit(ctx, rule, "JWT authentication", summary, redacted_src, location=location,
+                    blockable=blockable and kind == "exploit", repeat=kind == "exploit")
+    return None

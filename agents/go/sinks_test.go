@@ -56,10 +56,15 @@ type specVector struct {
 	Body      string   `json:"body"`
 	Location  string   `json:"location"`
 	Host      string   `json:"host"`
-	SetCookie string   `json:"set_cookie"`
-	HTTPS     bool     `json:"https"`
-	Input     string   `json:"input"`
-	Expect    string   `json:"expect"`
+	SetCookie        string   `json:"set_cookie"`
+	HTTPS            bool     `json:"https"`
+	Origin           string   `json:"origin"`
+	AllowOrigin      string   `json:"allow_origin"`
+	AllowCredentials bool     `json:"allow_credentials"`
+	Token            string   `json:"token"`
+	Status           int      `json:"status"`
+	Input            string   `json:"input"`
+	Expect           string   `json:"expect"`
 }
 
 func vectorAppliesToGo(langs []string) bool {
@@ -159,6 +164,10 @@ func TestAllSharedSpecVectorsConformance(t *testing.T) {
 					f = CheckOpenRedirect(rc, v.Location, v.Host, nil, true)
 				case "cookie":
 					f = CheckSetCookie(rc, v.SetCookie, v.HTTPS, nil)
+				case "cors":
+					f = CheckCORS(rc, v.AllowOrigin, v.AllowCredentials, v.Host, nil, true, v.Origin)
+				case "jwt":
+					f = CheckJWT(rc, v.Status, nil, true, v.Token)
 				default:
 					t.Fatalf("unhandled vector sink %q in %s", v.Sink, v.ID)
 				}

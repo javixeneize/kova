@@ -104,6 +104,18 @@ const RULES = Object.freeze({
     severity: 'high',
     summary: 'Request input modifies Object.prototype via __proto__ or constructor.prototype.',
   },
+  'cors-misconfiguration': {
+    title: 'CORS misconfiguration',
+    cwe: 942,
+    severity: 'high',
+    summary: "Access-Control-Allow-Origin reflects an untrusted origin or 'null' with credentials enabled.",
+  },
+  'insecure-jwt': {
+    title: 'Insecure JWT',
+    cwe: 347,
+    severity: 'critical',
+    summary: 'Application accepted an unsigned/alg:none JWT, untrusted key header, or weak HMAC signing secret.',
+  },
 });
 
 const SEVERITY_ORDER = Object.freeze(['critical', 'high', 'medium', 'low']);

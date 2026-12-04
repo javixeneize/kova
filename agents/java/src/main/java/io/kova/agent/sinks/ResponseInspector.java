@@ -5,6 +5,7 @@ import io.kova.agent.RuntimeEngine;
 import io.kova.agent.context.ContextHolder;
 import io.kova.agent.context.RequestContext;
 import io.kova.agent.context.Source;
+import io.kova.agent.detection.ApiSecurityDetector;
 import io.kova.agent.detection.UrlDetector;
 
 import java.io.ByteArrayInputStream;
@@ -196,6 +197,63 @@ public final class ResponseInspector {
                 "HTML response", body.substring(start, end), best, location, blockable, false, true);
     }
 
+    public static Map<String, Object> analyzeCors(RequestContext ctx, String allowOrigin, boolean allowCredentials,
+                                                  String ownHost, Map<String, Object> location, boolean blockable,
+                                                  String explicitOrigin) {
+        if (ctx == null || allowOrigin == null || allowOrigin.isEmpty()) return null;
+        Source originSrc = null;
+        String originVal = explicitOrigin;
+        if (originVal == null) {
+            for (Source s : ctx.getSources()) {
+                if ("header".equals(s.origin) && "origin".equalsIgnoreCase(s.name)) {
+                    originSrc = s;
+                    originVal = s.value;
+                    break;
+                }
+            }
+        } else {
+            originSrc = new Source("header", "Origin", originVal);
+        }
+        ApiSecurityDetector.Verdict verdict = ApiSecurityDetector.classifyCors(
+                originVal == null ? "" : originVal, ownHost == null ? "" : ownHost, allowOrigin, allowCredentials);
+        if (verdict == null) return null;
+        boolean exploit = "exploit".equals(verdict.kind);
+        String shown = "Access-Control-Allow-Origin: " + allowOrigin + "; Access-Control-Allow-Credentials: true";
+        Source src = originSrc != null ? originSrc : new Source("header", "Origin", originVal == null ? "" : originVal);
+        return RuntimeEngine.emit(ctx, "cors-misconfiguration", 942, verdict.kind, "high",
+                verdict.message, "CORS response headers", shown, src, location,
+                blockable && exploit, false, exploit);
+    }
+
+    public static Map<String, Object> analyzeJwt(RequestContext ctx, int status, Map<String, Object> location,
+                                                 boolean blockable, String explicitToken) {
+        if (ctx == null || status < 200 || status >= 400) return null;
+        List<Source> candidates = new ArrayList<>();
+        if (explicitToken != null) {
+            candidates.add(new Source("header", "Authorization", explicitToken));
+        } else {
+            for (Source s : ctx.getSources()) {
+                if (("header".equals(s.origin) && "authorization".equalsIgnoreCase(s.name))
+                        || "cookie".equals(s.origin)) {
+                    if (s.value != null && s.value.contains("eyJ") && s.value.indexOf('.') >= 0) {
+                        candidates.add(s);
+                    }
+                }
+            }
+        }
+        for (Source s : candidates) {
+            ApiSecurityDetector.Verdict verdict = ApiSecurityDetector.classifyJwt(s.value, status);
+            if (verdict == null) continue;
+            boolean exploit = "exploit".equals(verdict.kind);
+            // Redact raw JWT bearer token so credentials/claims never leave the process.
+            Source redacted = new Source(s.origin, s.name, "<" + verdict.summary + ">");
+            return RuntimeEngine.emit(ctx, "insecure-jwt", 347, verdict.kind, "high",
+                    verdict.message, "JWT authentication", verdict.summary, redacted, location,
+                    blockable && exploit, false, exploit);
+        }
+        return null;
+    }
+
     public static boolean inspect(int status, List<Map.Entry<String, String>> headers, byte[] rawBody,
                                   String textBody, String ownHost, boolean secure,
                                   Map<String, Object> location, boolean blockable) {
@@ -214,6 +272,18 @@ public final class ResponseInspector {
             }
             for (CookieEntry ce : parseSetCookies(headers)) {
                 analyzeCookie(ctx, ce.name, ce.attributes, secure, location);
+            }
+            String acao = getHeader(headers, "access-control-allow-origin");
+            if (acao != null && !acao.isEmpty()) {
+                String acac = getHeader(headers, "access-control-allow-credentials");
+                if (acac != null && "true".equalsIgnoreCase(acac.trim())) {
+                    Map<String, Object> f = analyzeCors(ctx, acao, true, ownHost, location, blockable, null);
+                    if (f != null && Boolean.TRUE.equals(f.get("blocked"))) blocked = true;
+                }
+            }
+            if (status >= 200 && status < 400) {
+                Map<String, Object> f = analyzeJwt(ctx, status, location, blockable, null);
+                if (f != null && Boolean.TRUE.equals(f.get("blocked"))) blocked = true;
             }
             String ct = getHeader(headers, "content-type");
             boolean isHtml = ct == null || ct.isEmpty()

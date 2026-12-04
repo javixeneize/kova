@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/javixeneize/kova/agents/go/detection"
 )
 
 const (
@@ -302,6 +304,78 @@ func CheckReflectedXSS(rc *RequestContext, body string, loc *Location, blockable
 		EmitOptions{Location: loc, Blockable: blockable, Repeat: true})
 }
 
+// CheckCORS inspects Access-Control-Allow-Origin and Access-Control-Allow-Credentials headers.
+func CheckCORS(rc *RequestContext, allowOrigin string, allowCredentials bool, ownHost string,
+	loc *Location, blockable bool, explicitOrigin string) *Finding {
+	if rc == nil || strings.TrimSpace(allowOrigin) == "" {
+		return nil
+	}
+	originVal := explicitOrigin
+	var originSrc *Source
+	if originVal == "" {
+		for _, src := range rc.Sources() {
+			if src.Origin == "header" && strings.EqualFold(src.Name, "origin") {
+				cp := src
+				originSrc = &cp
+				originVal = src.Value
+				break
+			}
+		}
+	} else {
+		s := Source{Origin: "header", Name: "Origin", Value: originVal}
+		originSrc = &s
+	}
+	verdict := detection.ClassifyCORS(originVal, ownHost, allowOrigin, allowCredentials)
+	if verdict == nil {
+		return nil
+	}
+	exploit := verdict.Kind == "exploit"
+	shown := fmt.Sprintf("Access-Control-Allow-Origin: %s; Access-Control-Allow-Credentials: true", allowOrigin)
+	src := Source{Origin: "header", Name: "Origin", Value: originVal}
+	if originSrc != nil {
+		src = *originSrc
+	}
+	return Emit(rc, "cors-misconfiguration", 942, verdict.Kind, "high", verdict.Message,
+		"CORS response headers", shown, src,
+		EmitOptions{Location: loc, Blockable: blockable && exploit, Repeat: exploit})
+}
+
+// CheckJWT inspects request Authorization/cookie JWTs when the handler accepted the request (HTTP 2xx/3xx).
+func CheckJWT(rc *RequestContext, status int, loc *Location, blockable bool, explicitToken string) *Finding {
+	if rc == nil || status < 200 || status >= 400 {
+		return nil
+	}
+	type cand struct {
+		src Source
+		raw string
+	}
+	var cands []cand
+	if explicitToken != "" {
+		cands = append(cands, cand{src: Source{Origin: "header", Name: "Authorization", Value: explicitToken}, raw: explicitToken})
+	} else {
+		for _, src := range rc.Sources() {
+			if (src.Origin == "header" && strings.EqualFold(src.Name, "authorization")) || src.Origin == "cookie" {
+				if strings.Contains(src.Value, "eyJ") && strings.Count(src.Value, ".") >= 2 {
+					cands = append(cands, cand{src: src, raw: src.Value})
+				}
+			}
+		}
+	}
+	for _, c := range cands {
+		verdict := detection.ClassifyJWT(c.raw, status)
+		if verdict == nil {
+			continue
+		}
+		exploit := verdict.Kind == "exploit"
+		// Never record the raw JWT bearer token or user claims in findings telemetry.
+		redacted := Source{Origin: c.src.Origin, Name: c.src.Name, Value: "<" + verdict.Summary + ">"}
+		return Emit(rc, "insecure-jwt", 347, verdict.Kind, "high", verdict.Message,
+			"JWT authentication", verdict.Summary, redacted,
+			EmitOptions{Location: loc, Blockable: blockable && exploit, Repeat: exploit})
+	}
+	return nil
+}
+
 // InspectResponse runs all response-level checks (open-redirect, insecure-cookie, reflected-xss
 // including gzipped HTML bodies). Returns true when RASP block mode requires replacing the response
 // with HTTP 403.
@@ -330,6 +404,20 @@ func InspectResponse(rc *RequestContext, status int, headers http.Header, body [
 
 		for _, sc := range headers.Values("Set-Cookie") {
 			_ = CheckSetCookie(rc, sc, isHTTPS, loc)
+		}
+
+		if acao := headers.Get("Access-Control-Allow-Origin"); acao != "" {
+			if strings.EqualFold(strings.TrimSpace(headers.Get("Access-Control-Allow-Credentials")), "true") {
+				if f := CheckCORS(rc, acao, true, ownHost, loc, blockable, ""); f != nil && f.Blocked {
+					blocked = true
+				}
+			}
+		}
+
+		if status >= 200 && status < 400 {
+			if f := CheckJWT(rc, status, loc, blockable, ""); f != nil && f.Blocked {
+				blocked = true
+			}
 		}
 
 		if len(body) > 0 && isHTMLContentType(headers.Get("Content-Type")) {

@@ -78,4 +78,12 @@ var Rules = map[string]Rule{
 		ID: "insecure-cookie", Title: "Insecure cookie", CWE: 1004, Severity: "medium",
 		Summary: "A cookie is set without HttpOnly, SameSite or Secure.",
 	},
+	"cors-misconfiguration": {
+		ID: "cors-misconfiguration", Title: "CORS misconfiguration", CWE: 942, Severity: "high",
+		Summary: "Access-Control-Allow-Origin reflects an untrusted origin or 'null' with credentials enabled.",
+	},
+	"insecure-jwt": {
+		ID: "insecure-jwt", Title: "Insecure JWT", CWE: 347, Severity: "critical",
+		Summary: "Application accepted an unsigned/alg:none JWT, untrusted key header, or weak HMAC signing secret.",
+	},
 }

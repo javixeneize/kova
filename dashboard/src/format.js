@@ -33,6 +33,8 @@ const RULES = {
   'ldap-injection': { label: 'LDAP injection', icon: 'users' },
   xxe: { label: 'XML external entities', icon: 'file-code' },
   'prototype-pollution': { label: 'Prototype pollution', icon: 'layers' },
+  'cors-misconfiguration': { label: 'CORS misconfiguration', icon: 'globe' },
+  'insecure-jwt': { label: 'Insecure JWT', icon: 'lock' },
 }
 
 export function rule(id) {

@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Modern API security rules across all 4 agents (`cors-misconfiguration` & `insecure-jwt`)**:
+  - **`cors-misconfiguration` (CWE-942, `high`, blockable)**: detects untrusted cross-site `Origin` reflection or `'null'` origin paired with `Access-Control-Allow-Credentials: true` (`exploit`), plus wildcard `*` + credentials (`vulnerable`), while avoiding false positives on same-site SPA origins, localhost dev, and public `*` APIs without credentials.
+  - **`insecure-jwt` (CWE-347, `critical`, blockable)**: library-agnostic runtime detection on accepted (`2xx`/`3xx`) responses for `alg: "none"`, empty signatures, attacker-controlled `jwk`/`jku`/`x5u`/`kid` headers (`exploit`), and cryptographically verified weak HMAC secrets (`vulnerable`), with zero third-party deps and automatic raw-token redaction.
+  - Added 22 shared cross-language conformance vectors (`spec/vectors/cors-misconfiguration.json` & `spec/vectors/insecure-jwt.json`), collector rule metadata, and remediation guides for Python, Node.js, Java, and Go in the dashboard.
 - **Optional built-in dashboard authentication (`IAST_SERVER_PASSWORD` / `--password`)**:
   - Disabled by default for zero-friction local dev; when enabled, protects all dashboard read, triage, policy, webhook, export, and SSE stream endpoints while keeping agent endpoints (`POST /api/findings`, `POST /api/routes`, `POST /api/hits`, `GET /api/policy`) independently authenticated via `--token`.
   - Opaque 256-bit session tokens stored only as SHA-256 hashes in SQLite (schema v12) with instant server-side revocation on logout and automatic invalidation on password rotation, `HttpOnly`/`SameSite=Lax` cookies (auto-`Secure` behind HTTPS), per-session `X-Kova-CSRF` tokens, `pbkdf2:sha256` hash support (`kova-server --hash-password`), sliding-window `429` brute-force rate limiting, and a frosted-glass **Sign in** screen + **Sign out** control in the dashboard.
