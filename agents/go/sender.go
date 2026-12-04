@@ -52,6 +52,8 @@ type Sender struct {
 	mu              sync.Mutex
 	baseURL         string
 	token           string
+	environment     string
+	release         string
 	requestTimeout  time.Duration
 	hitsUnsupported bool
 	queue           chan *Finding
@@ -96,6 +98,11 @@ func ValidateCollectorURL(raw string) (string, error) {
 
 // Configure sets the collector base URL, Bearer token, and default HTTP timeout.
 func (s *Sender) Configure(collector, authToken string, reqTimeout time.Duration) {
+	s.ConfigureWithMetadata(collector, authToken, reqTimeout, "", "")
+}
+
+// ConfigureWithMetadata sets collector URL, Bearer token, HTTP timeout, and optional deployment tags.
+func (s *Sender) ConfigureWithMetadata(collector, authToken string, reqTimeout time.Duration, envTag, releaseTag string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.hitsUnsupported = false
@@ -107,6 +114,8 @@ func (s *Sender) Configure(collector, authToken string, reqTimeout time.Duration
 	}
 	s.requestTimeout = reqTimeout
 	s.token = strings.TrimSpace(authToken)
+	s.environment = strings.TrimSpace(envTag)
+	s.release = strings.TrimSpace(releaseTag)
 
 	if strings.TrimSpace(collector) == "" {
 		s.baseURL = ""
@@ -208,6 +217,8 @@ func (s *Sender) SendRoutes(service, framework string, routes []RouteEntry) {
 	s.mu.Lock()
 	target := s.baseURL
 	tok := s.token
+	envTag := s.environment
+	relTag := s.release
 	timeout := s.requestTimeout
 	s.mu.Unlock()
 	if target == "" {
@@ -230,6 +241,12 @@ func (s *Sender) SendRoutes(service, framework string, routes []RouteEntry) {
 			"agent_version": AgentVersion,
 			"runtime":       RuntimeVersion(nil),
 			"routes":        chunk,
+		}
+		if envTag != "" {
+			payload["environment"] = envTag
+		}
+		if relTag != "" {
+			payload["release"] = relTag
 		}
 
 		s.routeWG.Add(1)
@@ -397,6 +414,8 @@ func (s *Sender) Reset() {
 	s.mu.Lock()
 	s.baseURL = ""
 	s.token = ""
+	s.environment = ""
+	s.release = ""
 	s.requestTimeout = defaultTimeout
 	s.hitsUnsupported = false
 	for {

@@ -19,5 +19,5 @@ Third-Party Components
 3. Collector server runtime (`kova-server`)
    - Flask & Werkzeug (BSD-3-Clause License)
 
-The Python agent (`iast_agent/`) and Node.js agent (`agents/node/`) ship with zero
-third-party runtime dependencies.
+The Python agent (`iast_agent/`), Node.js agent (`agents/node/`), and Go agent (`agents/go/`)
+ship with zero third-party runtime dependencies.

@@ -55,7 +55,7 @@ One agent handles two distinct jobs, separated cleanly in the dashboard:
 | `report` *(default)* | Observes and reports only | App's normal response (`200`/`302`/…) | Recorded as **Exploited** |
 | `block` *(RASP)* | Aborts the dangerous call **before** execution | `403 Forbidden by Kova RASP` | Recorded in green as **Blocked** |
 
-> Restart your app after switching `IAST_MODE`. Deep dive on architecture, twin-folding, and triage: **[docs/how-it-works.md](docs/how-it-works.md)**.
+> **Live policies without restarting:** In `block` mode, **all blockable exploit rules are enabled by default**, and you can toggle individual rules off (`unblock_rules`), switch modes, exclude noisy paths (`/health`, `/metrics`, `/static/*`), or flip the kill-switch live from the dashboard **Protection** tab (polled automatically every 30 s across Python, Node.js, Java, and Go). Deep dive: **[docs/how-it-works.md](docs/how-it-works.md)** & **[docs/dashboard.md](docs/dashboard.md)**.
 
 <a id="quick-start"></a>
 ## ⚡ Quick start
@@ -110,6 +110,10 @@ Shared agent environment variables:
 export IAST_COLLECTOR="http://localhost:8800"   # collector URL
 export IAST_SERVICE="myapp"                     # app name in the dashboard
 export IAST_MODE="report"                       # "report" (IAST) or "block" (IAST + RASP)
+# export IAST_ENV="production"                  # deployment environment tag (filterable in dashboard)
+# export IAST_RELEASE="v1.4.2"                  # deployed version or commit SHA
+# export IAST_UNBLOCK_RULES="reflected-xss"     # remove specific rules from blocking (all blocked by default)
+# export IAST_EXCLUDE_PATHS="/health,/static/*" # skip noisy or latency-critical endpoints completely
 # export IAST_ENABLED="0"                       # instant kill-switch without redeploying
 ```
 

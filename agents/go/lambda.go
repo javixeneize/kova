@@ -42,6 +42,9 @@ func (w *wrappedLambdaHandler) Invoke(ctx context.Context, payload []byte) ([]by
 		_ = json.Unmarshal(payload, &parsed)
 	}
 	rc, evInfo := buildLambdaRequestContext(parsed)
+	if evInfo.isHTTP && !ActiveConfig().ShouldInspectPath(evInfo.path) {
+		return w.inner.Invoke(ctx, payload)
+	}
 	scope := Enter(rc, true)
 	defer scope.Close()
 
@@ -129,6 +132,9 @@ func WrapLambda(handler any) any {
 		}
 
 		rc, evInfo := buildLambdaRequestContext(eventObj)
+		if evInfo.isHTTP && !ActiveConfig().ShouldInspectPath(evInfo.path) {
+			return rv.Call(args)
+		}
 		scope := Enter(rc, true)
 		defer scope.Close()
 

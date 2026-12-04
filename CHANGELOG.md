@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Production controls & live hot-reload policies (all 4 agents + collector + dashboard)**:
+  - **Granular per-rule RASP blocking (`IAST_UNBLOCK_RULES` & `IAST_BLOCK_RULES`)**: all blockable exploit rules default to blocked in `block` mode; remove individual rules from blocking via env or live policy while keeping detection & reporting active.
+  - **Path exclusions (`IAST_EXCLUDE_PATHS`)**: linear-time ReDoS-safe wildcard (`*`) glob patterns (e.g. `/health,/metrics,/static/*`) skip request instrumentation completely across Python, Node.js, Java, and Go (including AWS Lambda).
+  - **Deployment tags (`IAST_ENV`, `IAST_RELEASE`)**: attached to findings and discovered routes, persisted in SQLite (schema v10), filterable in `/api/findings`, `/api/summary`, `/api/export` (SARIF/CSV/JSON), and surfaced across the Vue 3 dashboard.
+  - **Live hot-reload policies (`GET /api/policy`, `PUT`/`DELETE /api/policy/<service>`, Dashboard **Protection** tab)**: global (`*`) and per-app overrides with `ETag` / `304 Not Modified`, Bearer token auth, fail-open background polling (`IAST_POLICY_POLL_SECONDS`, default `30`s / `0` in FaaS), and CRaC/SnapStart lifecycle support in Java.
+- **README performance documentation**: added **Low latency & overhead** section detailing design principles and per-request latency estimates across Python, Node.js, Java, and Go.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
