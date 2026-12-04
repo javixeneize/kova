@@ -2,8 +2,8 @@
 // filters, the chart window and the finding open in the drawer. Without an app, the same tabs show
 // every app at once, and no tab at all is the applications home.
 
-export const APP_VIEWS = ['overview', 'findings', 'attacks', 'stream', 'endpoints', 'map']
-export const GLOBAL_VIEWS = ['findings', 'attacks', 'stream']
+export const APP_VIEWS = ['overview', 'findings', 'attacks', 'stream', 'endpoints', 'map', 'policy']
+export const GLOBAL_VIEWS = ['findings', 'attacks', 'stream', 'policy']
 const WINDOWS = ['auto', '1h', '24h', '7d', '30d']
 export const DEFAULT_WINDOW = '30d' // the charts show a month unless the URL asks for another window
 
@@ -25,6 +25,7 @@ export function readUrlState(defaults) {
     windowKey: WINDOWS.includes(windowParam) ? windowParam : DEFAULT_WINDOW,
     filters: {
       service,
+      environment: params.get('environment') ?? defaults.environment,
       severity: params.get('severity') ?? defaults.severity,
       rule: params.get('rule') ?? defaults.rule,
       status: params.has('status') ? params.get('status') : defaults.status,
@@ -51,6 +52,7 @@ export function writeUrlState({ view, filters, windowKey, findingId }, defaults,
   if ((view === 'findings' || view === 'attacks') && !filters.service && filters.apps) params.set('apps', filters.apps)
   // Only the vulnerabilities table reads the other filters.
   if (view === 'findings') {
+    if (filters.environment) params.set('environment', filters.environment)
     if (filters.severity) params.set('severity', filters.severity)
     if (filters.rule) params.set('rule', filters.rule)
     if (filters.status !== defaults.status) params.set('status', filters.status)

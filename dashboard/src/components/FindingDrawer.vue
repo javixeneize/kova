@@ -197,6 +197,8 @@ function pickStatus(status) {
               :class="appAvatarClass(f.service)">{{ appInitials(f.service) }}</span>
             {{ f.service }}
           </span>
+          <span v-if="f.environment" class="tag font-medium text-accent-ink">{{ f.environment }}</span>
+          <span v-if="f.release" class="tag font-mono" :title="`Release: ${f.release}`">{{ f.release }}</span>
           <template v-if="asAttack">
             <span class="tone-bg inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-semibold" :class="outcome.tone">
               <Icon :name="outcome.icon" class="tone-icon h-3.5 w-3.5" />{{ outcome.label }}
@@ -333,6 +335,8 @@ function pickStatus(status) {
                 <div class="space-y-3 border-t border-line px-4 py-3">
                   <dl class="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
                     <dt class="text-ink-2">Finding</dt><dd class="font-mono">#{{ f.id }} · {{ f.rule }}</dd>
+                    <template v-if="f.environment"><dt class="text-ink-2">Environment</dt><dd>{{ f.environment }}</dd></template>
+                    <template v-if="f.release"><dt class="text-ink-2">Release</dt><dd class="font-mono">{{ f.release }}</dd></template>
                     <dt class="text-ink-2">Confidence</dt><dd>{{ f.confidence || '—' }}</dd>
                     <dt class="text-ink-2">Location</dt><dd class="break-all font-mono">{{ f.file }}:{{ f.line }}</dd>
                     <dt class="text-ink-2">First seen</dt><dd>{{ exactDate(f.first_seen) }}</dd>
@@ -508,6 +512,8 @@ function pickStatus(status) {
                 <div class="space-y-3 border-t border-line px-4 py-3">
                   <dl class="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
                     <dt class="text-ink-2">Finding</dt><dd class="font-mono">#{{ f.id }} · {{ f.rule }}</dd>
+                    <template v-if="f.environment"><dt class="text-ink-2">Environment</dt><dd>{{ f.environment }}</dd></template>
+                    <template v-if="f.release"><dt class="text-ink-2">Release</dt><dd class="font-mono">{{ f.release }}</dd></template>
                     <dt class="text-ink-2">Confidence</dt><dd>{{ f.confidence || '—' }}</dd>
                     <dt class="text-ink-2">Framework</dt><dd>{{ f.framework || '—' }}</dd>
                     <dt class="text-ink-2">Location</dt><dd class="break-all font-mono">{{ f.file }}:{{ f.line }}</dd>

@@ -279,6 +279,8 @@ export function toMarkdownIssue(f, guide) {
     '',
     `- **Classification**: ${kindLabel}${f.cwe ? ` (${f.cwe})` : ''}`,
     `- **Endpoint**: ${mdCode(`${f.method || '?'} ${f.path || '?'}`)}`,
+    ...(f.environment ? [`- **Environment**: ${mdCode(f.environment)}`] : []),
+    ...(f.release ? [`- **Release**: ${mdCode(f.release)}`] : []),
     `- **Location**: ${mdCode(`${f.file}:${f.line}`)} in ${mdCode(f.function || '?')}`,
     `- **Source**: ${origin(f.source_origin)} ${mdCode(f.source_name || '')}`,
     `- **Sink**: ${mdCode(f.sink || '?')}`,

@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/javixeneize/kova/spec/protocol/policy.schema.json",
+  "title": "Kova live runtime policy",
+  "description": "Effective runtime protection policy returned by GET /api/policy?service=<name> and accepted by PUT /api/policy/<service>. Null fields inherit the agent's local environment variables (or global '*' defaults). When mode is 'block', all blockable rules are enforced by default unless listed in unblock_rules (or narrowed by a non-empty block_rules allowlist). See docs/protocol.md.",
+  "type": "object",
+  "required": [
+    "service",
+    "version"
+  ],
+  "properties": {
+    "service": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "The app's name, or '*' for the global default policy."
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Monotonic policy version (0 when no policy is stored)."
+    },
+    "source": {
+      "enum": [
+        "service",
+        "global",
+        "default"
+      ],
+      "description": "Where the effective policy came from."
+    },
+    "enabled": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Kill-switch override. null inherits IAST_ENABLED; false disables inspection without restarting."
+    },
+    "mode": {
+      "enum": [
+        "report",
+        "block",
+        null
+      ],
+      "description": "Enforcement mode override. null inherits IAST_MODE."
+    },
+    "block_rules": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "maxItems": 50,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+      },
+      "description": "Optional allowlist of rule IDs to block. Empty array or null means all blockable rules are blocked in block mode (except unblock_rules). null inherits IAST_BLOCK_RULES."
+    },
+    "unblock_rules": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "maxItems": 50,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+      },
+      "description": "Rule IDs removed from blocking while keeping detection and reporting active. Takes precedence over block_rules and the block-all default. null inherits IAST_UNBLOCK_RULES."
+    },
+    "disabled_rules": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "maxItems": 50,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+      },
+      "description": "Rule IDs completely silenced from detection and blocking. null inherits IAST_DISABLED_RULES."
+    },
+    "exclude_paths": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "pattern": "^/"
+      },
+      "description": "Glob patterns (supporting '*' wildcards) for request paths to skip completely, e.g. /health, /metrics, /static/*. null inherits IAST_EXCLUDE_PATHS."
+    },
+    "updated_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "UTC ISO-8601 timestamp of the latest change, or null when no policy is stored."
+    }
+  }
+}

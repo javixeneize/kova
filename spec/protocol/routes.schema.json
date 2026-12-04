@@ -33,6 +33,16 @@
       "maxLength": 80,
       "description": "The runtime the app runs on, e.g. \"CPython 3.13.7\", \"node v22.11.0\"."
     },
+    "environment": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "Optional deployment environment tag, e.g. production, staging, ci, dev. Stored lowercase."
+    },
+    "release": {
+      "type": "string",
+      "maxLength": 80,
+      "description": "Optional deployed version or commit SHA, e.g. v1.4.2 or a1b2c3d."
+    },
     "routes": {
       "type": "array",
       "maxItems": 1000,

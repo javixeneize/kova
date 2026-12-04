@@ -27,6 +27,7 @@ import EndpointsView from './components/EndpointsView.vue'
 import FindingDrawer from './components/FindingDrawer.vue'
 import FindingsTable from './components/FindingsTable.vue'
 import Icon from './components/Icon.vue'
+import PolicyView from './components/PolicyView.vue'
 import SectionNav from './components/SectionNav.vue'
 import StreamView from './components/StreamView.vue'
 import ThemeSwitch from './components/ThemeSwitch.vue'
@@ -34,7 +35,7 @@ import Toasts from './components/Toasts.vue'
 import TopBar from './components/TopBar.vue'
 
 // `apps` narrows the all-apps tabs to some apps (a comma list), as the home's filters pick them.
-const DEFAULT_FILTERS = { severity: '', rule: '', status: 'open', q: '', path: '', sink: '', sort: 'severity', order: '', apps: '' }
+const DEFAULT_FILTERS = { environment: '', severity: '', rule: '', status: 'open', q: '', path: '', sink: '', sort: 'severity', order: '', apps: '' }
 const STREAM_MAX = 200
 const RANGE_SECONDS = { '15m': 900, '1h': 3600, '24h': 86400, '7d': 7 * 86400 }
 const VIEW_LABELS = {
@@ -44,6 +45,7 @@ const VIEW_LABELS = {
   attacks: 'Attacks',
   endpoints: 'Endpoints',
   map: 'Map',
+  policy: 'Protection',
   stream: 'Live',
 }
 
@@ -108,15 +110,17 @@ let syncingFromUrl = false
 
 const services = computed(() => summary.value?.services ?? [])
 const rules = computed(() => summary.value?.rules ?? [])
+const environments = computed(() => summary.value?.environments ?? [])
 const totalOpen = computed(() => services.value.reduce((n, s) => n + (s.open || 0), 0))
 // Attack attempts, blocked or not: the same count as the Attacks tiles, not the distinct vectors.
 const totalAttacks = computed(() => services.value.reduce((n, s) => n + (s.attacks || 0), 0))
 const currentApp = computed(() => services.value.find((s) => s.service === filters.service) || null)
 const filtered = computed(() =>
-  Boolean(filters.severity || filters.rule || filters.apps || filters.q || filters.path || filters.sink || filters.status !== 'open'),
+  Boolean(filters.environment || filters.severity || filters.rule || filters.apps || filters.q || filters.path || filters.sink || filters.status !== 'open'),
 )
 const activeChips = computed(() => {
   const chips = []
+  if (filters.environment) chips.push({ key: 'environment', label: `Env: ${filters.environment}` })
   if (filters.severity) chips.push({ key: 'severity', label: `Severity: ${SEVERITY[filters.severity]?.label || filters.severity}` })
   if (filters.rule) chips.push({ key: 'rule', label: `Rule: ${rule(filters.rule).label}` })
   if (filters.apps) chips.push({ key: 'apps', label: `Apps: ${filters.apps.split(',').join(', ')}` })
@@ -140,6 +144,7 @@ const tabs = computed(() => {
       { id: 'attacks', label: 'Attacks', icon: 'bolt', count: app ? app.attacks : null, alert: exploitedAttacks(app || {}) > 0 },
       { id: 'endpoints', label: 'Endpoints', icon: 'list', count: map ? map.stats.endpoints : null },
       { id: 'map', label: 'Map', icon: 'network' },
+      { id: 'policy', label: 'Protection', icon: 'sliders' },
       liveTab,
     ]
   }
@@ -150,6 +155,7 @@ const tabs = computed(() => {
       id: 'attacks', label: 'Attacks', icon: 'bolt', count: totalAttacks.value,
       alert: services.value.some((s) => exploitedAttacks(s) > 0),
     },
+    { id: 'policy', label: 'Protection', icon: 'sliders' },
     liveTab,
   ]
 })
@@ -658,7 +664,7 @@ function closeMenusOnOutsideClick() {
 }
 
 watch(
-  () => [view.value, filters.service, filters.apps, filters.severity, filters.rule, filters.status, filters.path, filters.sink, filters.sort, filters.order, windowKey.value],
+  () => [view.value, filters.service, filters.apps, filters.environment, filters.severity, filters.rule, filters.status, filters.path, filters.sink, filters.sort, filters.order, windowKey.value],
   () => {
     syncUrl(false)
     load()
@@ -810,6 +816,10 @@ onBeforeUnmount(() => {
               <input v-model="filters.q" type="search" placeholder="Search path, file, param, SQL…"
                 class="input w-full pl-9" aria-label="Search vulnerabilities" />
             </label>
+            <select v-if="environments.length" v-model="filters.environment" class="input" aria-label="Environment">
+              <option value="">Any environment</option>
+              <option v-for="env in environments" :key="env" :value="env">{{ env }}</option>
+            </select>
             <select v-model="filters.severity" class="input" aria-label="Severity">
               <option value="">Any severity</option>
               <option v-for="s in SEVERITIES" :key="s" :value="s">{{ SEVERITY[s].label }}</option>
@@ -903,6 +913,14 @@ onBeforeUnmount(() => {
           :loading="mapLoading"
           :now="now"
           @filter-path="({ path, hasOpen }) => drillIntoFindings({ path, status: hasOpen ? 'open' : '' })"
+        />
+
+        <!-- Protection: live hot-reload runtime policy (global or per-app) -->
+        <PolicyView
+          v-else-if="view === 'policy'"
+          :service="inApp ? filters.service : ''"
+          :now="now"
+          @open-app="openApp"
         />
 
         <!-- Map: the routes, the sinks they reach and the attacks on them -->
