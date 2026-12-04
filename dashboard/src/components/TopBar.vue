@@ -9,8 +9,9 @@ import { appAvatarClass, appInitials, compact, exploitedAttacks, frameworkLabel,
 const props = defineProps({
   services: { type: Array, default: () => [] },
   service: { type: String, default: '' }, // the open app; '' means all applications
+  authUser: { type: String, default: '' },
 })
-const emit = defineEmits(['home', 'open-app'])
+const emit = defineEmits(['home', 'open-app', 'logout'])
 
 const open = ref(false)
 const query = ref('')
@@ -157,6 +158,18 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <div v-if="authUser" class="ml-auto flex shrink-0 items-center gap-2">
+          <span class="hidden text-xs text-ink-2 sm:inline">{{ authUser }}</span>
+          <button
+            type="button"
+            class="btn-sm"
+            :title="`Sign out (${authUser})`"
+            @click="emit('logout')"
+          >
+            <Icon name="log-out" class="h-3.5 w-3.5" />
+            <span class="hidden sm:inline">Sign out</span>
+          </button>
+        </div>
       </div>
 
       <slot />

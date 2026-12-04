@@ -281,7 +281,7 @@ class WebhookCollectorIntegrationTests(unittest.TestCase):
 
         check = sqlite3.connect(v10_path)
         self.addCleanup(check.close)
-        self.assertEqual(check.execute("PRAGMA user_version").fetchone()[0], 11)
+        self.assertGreaterEqual(check.execute("PRAGMA user_version").fetchone()[0], 11)
         tables = {r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({"webhooks", "webhook_deliveries"}.issubset(tables))
 

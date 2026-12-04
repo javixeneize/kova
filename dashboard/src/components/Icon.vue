@@ -77,6 +77,7 @@ const PATHS = {
   lock: ['M5 11h14v10H5z', 'M7 11V7a5 5 0 0 1 10 0v4'],
   edit: ['M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7',
     'M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z'],
+  'log-out': ['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4', 'm16 17 5-5-5-5', 'M21 12H9'],
 }
 
 const paths = computed(() => [].concat(PATHS[props.name] || []))

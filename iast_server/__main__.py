@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import os
 import sys
 from typing import List, Optional
 
 from . import __version__
 from .app import create_app
+from .auth import DEFAULT_SESSION_TTL, DEFAULT_USERNAME, hash_password
 from .store import InvalidFinding
 
 _LOCAL = ("127.0.0.1", "localhost", "::1")
@@ -45,7 +47,27 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--allow-private-webhooks", action="store_true",
                         default=_env_bool("IAST_SERVER_ALLOW_PRIVATE_WEBHOOKS"),
                         help="allow webhooks targeting loopback/private network addresses (also IAST_SERVER_ALLOW_PRIVATE_WEBHOOKS=1)")
+    parser.add_argument("--user", default=os.environ.get("IAST_SERVER_USER", DEFAULT_USERNAME),
+                        help=f"dashboard login username when --password is set (default: {DEFAULT_USERNAME} or IAST_SERVER_USER)")
+    parser.add_argument("--password", default=os.environ.get("IAST_SERVER_PASSWORD"),
+                        help="enable built-in dashboard login (plaintext or pbkdf2:sha256:... hash; also IAST_SERVER_PASSWORD)")
+    parser.add_argument("--session-ttl", type=int,
+                        default=int(os.environ.get("IAST_SERVER_SESSION_TTL", str(DEFAULT_SESSION_TTL))),
+                        help=f"dashboard login session lifetime in seconds (default: {DEFAULT_SESSION_TTL} or IAST_SERVER_SESSION_TTL)")
+    parser.add_argument("--secure-cookie", action="store_true",
+                        default=_env_bool("IAST_SERVER_SECURE_COOKIE"),
+                        help="always set the Secure attribute on dashboard session cookies (also IAST_SERVER_SECURE_COOKIE=1)")
+    parser.add_argument("--hash-password", action="store_true",
+                        help="prompt for a password, print a PBKDF2-SHA256 hash for IAST_SERVER_PASSWORD, and exit")
     args = parser.parse_args(argv)
+
+    if args.hash_password:
+        pw = getpass.getpass("Password to hash: ")
+        if not pw:
+            sys.stderr.write("kova-server: password must not be empty.\n")
+            return 2
+        print(hash_password(pw))
+        return 0
 
     env_hosts = [h.strip() for h in os.environ.get("IAST_SERVER_ALLOWED_HOSTS", "").split(",") if h.strip()]
     allowed_hosts = list(args.allowed_host) + env_hosts
@@ -53,7 +75,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.host not in _LOCAL:
         if not args.token:
             sys.stderr.write("kova-server: without --token, anyone who reaches this port can send findings.\n")
-        sys.stderr.write("kova-server: --token only protects agent ingestion; put the dashboard behind auth/reverse proxy.\n")
+        if not (args.password or "").strip():
+            sys.stderr.write("kova-server: --token only protects agent ingestion; set --password / IAST_SERVER_PASSWORD or put the dashboard behind an authenticating reverse proxy.\n")
         if not allowed_hosts:
             sys.stderr.write("kova-server: add --allowed-host with the name people will use to open the dashboard.\n")
 
@@ -78,13 +101,18 @@ def main(argv: Optional[List[str]] = None) -> int:
             public_url=args.public_url,
             allow_private_webhooks=args.allow_private_webhooks,
             env_webhook=env_webhook,
+            auth_password=args.password,
+            auth_user=args.user,
+            session_ttl=args.session_ttl,
+            secure_cookie=True if args.secure_cookie else None,
         )
     except InvalidFinding as exc:
         sys.stderr.write(f"kova-server: invalid webhook configuration: {exc}\n")
         return 2
 
     shown = "localhost" if args.host in _LOCAL else args.host
-    print(f"Kova {__version__} on http://{shown}:{args.port} (database: {os.path.abspath(args.db)})",
+    auth_note = f", dashboard login: {app.extensions['iast_auth'].username}" if app.extensions["iast_auth"].enabled else ""
+    print(f"Kova {__version__} on http://{shown}:{args.port} (database: {os.path.abspath(args.db)}{auth_note})",
           flush=True)
     try:
         run_simple(args.host, args.port, app, threaded=True)

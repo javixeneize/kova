@@ -7,12 +7,16 @@ import {
   deleteService,
   exportUrl,
   getActivity,
+  getAuthStatus,
   getEvents,
   getFinding,
   getFindings,
   getMap,
   getSummary,
   listen,
+  logout,
+  onUnauthorized,
+  setCsrfToken,
   setStatus,
 } from './api'
 import { SEVERITIES, SEVERITY, STATUSES, exploitedAttacks, rule } from './format'
@@ -28,6 +32,7 @@ import EndpointsView from './components/EndpointsView.vue'
 import FindingDrawer from './components/FindingDrawer.vue'
 import FindingsTable from './components/FindingsTable.vue'
 import Icon from './components/Icon.vue'
+import LoginView from './components/LoginView.vue'
 import PolicyView from './components/PolicyView.vue'
 import SectionNav from './components/SectionNav.vue'
 import StreamView from './components/StreamView.vue'
@@ -85,6 +90,13 @@ const busy = ref(false)
 const loaded = ref(false)
 const theme = ref(savedTheme())
 const live = ref('connecting')
+
+// Optional built-in dashboard auth state (enabled when kova-server runs with --password / IAST_SERVER_PASSWORD)
+const authReady = ref(false)
+const authEnabled = ref(false)
+const authenticated = ref(false)
+const authUser = ref('')
+const canAccessDashboard = computed(() => authReady.value && (!authEnabled.value || authenticated.value))
 
 // Live Stream (Attacks mode): starts empty ("From now") by default, with selectable history window
 const streamRange = ref('live')
@@ -208,6 +220,7 @@ function syncUrl(push = false) {
 }
 
 async function load() {
+  if (!canAccessDashboard.value) return
   clearTimeout(searchTimer)
   const seq = ++loadSeq
   lastLoad = Date.now()
@@ -704,20 +717,97 @@ watch(
   () => mainEl.value?.scrollTo?.({ top: 0 }),
 )
 
-onMounted(() => {
+function stopSessionLoops() {
+  stopListening?.()
+  stopListening = null
+  clearInterval(refreshTimer)
+  refreshTimer = null
+  clearTimeout(refreshSoonTimer)
+  refreshSoonTimer = null
+}
+
+function startDashboard() {
+  stopSessionLoops()
   load()
-  if (initial.findingId) openFinding(initial.findingId)
+  if (initial.findingId && !selected.value) openFinding(initial.findingId)
   refreshTimer = setInterval(load, 5000)
   stopListening = listen({ onReports, onState: setLive })
+}
+
+function clearDashboardData() {
+  summary.value = null
+  activity.value = null
+  findings.value = []
+  overviewFindings.value = []
+  attacks.value = []
+  attackRows.value = []
+  appMap.value = null
+  selected.value = null
+  drawerVariant.value = null
+  checkedIds.value = []
+  streamEvents.value = []
+  pausedBuffer.value = []
+  toasts.value = []
+  loaded.value = false
+  error.value = ''
+}
+
+function handleSessionExpired() {
+  if (!authEnabled.value || !authenticated.value) return
+  stopSessionLoops()
+  setCsrfToken('')
+  authenticated.value = false
+  authUser.value = ''
+  clearDashboardData()
+}
+
+function handleLoggedIn(status) {
+  authEnabled.value = Boolean(status?.auth_enabled ?? true)
+  authenticated.value = true
+  authUser.value = status?.username || ''
+  setCsrfToken(status?.csrf_token || '')
+  startDashboard()
+}
+
+async function handleLogout() {
+  try {
+    await logout()
+  } catch {
+    // ignore network errors on sign-out and clear local state anyway
+  }
+  stopSessionLoops()
+  setCsrfToken('')
+  authenticated.value = false
+  authUser.value = ''
+  clearDashboardData()
+}
+
+onMounted(async () => {
+  onUnauthorized(handleSessionExpired)
   clockTimer = setInterval(() => (now.value = Date.now()), 5000)
   window.addEventListener('keydown', onKey)
   window.addEventListener('popstate', onPopState)
   window.addEventListener('click', closeMenusOnOutsideClick)
+  try {
+    const status = await getAuthStatus()
+    authEnabled.value = Boolean(status.auth_enabled)
+    authenticated.value = Boolean(status.authenticated)
+    authUser.value = status.username || ''
+    setCsrfToken(status.csrf_token || '')
+  } catch {
+    // If collector is temporarily unreachable, fall through so the standard error banner retries.
+    authEnabled.value = false
+    authenticated.value = true
+  } finally {
+    authReady.value = true
+  }
+  if (canAccessDashboard.value) {
+    startDashboard()
+  }
 })
 onBeforeUnmount(() => {
-  stopListening?.()
-  clearInterval(refreshTimer)
-  clearTimeout(refreshSoonTimer)
+  onUnauthorized(null)
+  stopSessionLoops()
   clearInterval(clockTimer)
   clearTimeout(searchTimer)
   window.removeEventListener('keydown', onKey)
@@ -727,12 +817,26 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex h-screen flex-col text-ink">
+  <div v-if="!authReady" class="flex min-h-screen items-center justify-center text-ink">
+    <div class="flex items-center gap-3 text-sm text-ink-2">
+      <img src="/kova-icon.png" alt="Kova" class="brand-logo h-8 w-8 rounded-xl" />
+      <span>Loading Kova…</span>
+    </div>
+  </div>
+  <LoginView
+    v-else-if="authEnabled && !authenticated"
+    :theme="theme"
+    @logged-in="handleLoggedIn"
+    @theme="setTheme"
+  />
+  <div v-else class="flex h-screen flex-col text-ink">
     <TopBar
       :services="services"
       :service="inApp ? filters.service : ''"
+      :auth-user="authEnabled ? authUser : ''"
       @home="goApps"
       @open-app="openApp"
+      @logout="handleLogout"
     >
       <div class="flex items-center gap-2">
         <SectionNav
