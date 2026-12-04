@@ -266,7 +266,7 @@ function patchServerClass(ServerCtor) {
   const origEmit = ServerCtor.prototype.emit;
 
   function kovaServerEmit(event, req, res) {
-    if (event !== 'request' || !req || !res || !agent.config().enabled || this._kovaIgnore) {
+    if (event !== 'request' || !req || !res || this._kovaIgnore) {
       return origEmit.apply(this, arguments);
     }
     if (req._kovaContext) {
@@ -275,6 +275,9 @@ function patchServerClass(ServerCtor) {
 
     const rawUrl = req.url || '/';
     const pathname = extractPathname(rawUrl);
+    if (!agent.config().shouldInspectPath(pathname)) {
+      return origEmit.apply(this, arguments);
+    }
     const method = String(req.method || 'GET').toUpperCase();
     const ctx = new RequestContext(
       'http',

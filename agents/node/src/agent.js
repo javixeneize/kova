@@ -8,12 +8,14 @@ const { KovaBlocked } = require('./errors');
 const hook = require('./hook');
 const identity = require('./identity');
 const log = require('./log');
+const policy = require('./policy');
 const reporter = require('./reporter');
 const { RULES } = require('./rules');
 const scrub = require('./scrub');
 const sender = require('./sender');
 
-let currentConfig = Config.fromEnv();
+let baseConfig = Config.fromEnv();
+let currentConfig = baseConfig;
 let installed = false;
 let exitSummaryHooked = false;
 
@@ -35,16 +37,31 @@ function senderTimeoutFor(cfg) {
 }
 
 function configureTelemetry(cfg) {
-  sender.configure(cfg.collector, cfg.token, { requestTimeoutMs: senderTimeoutFor(cfg) });
+  sender.configure(cfg.collector, cfg.token, {
+    requestTimeoutMs: senderTimeoutFor(cfg),
+    environment: cfg.environment,
+    release: cfg.release,
+  });
   coverage.configure({
     getService: serviceName,
     hasCollector: () => Boolean(currentConfig.collector),
     isFlushOnRequest: () => Boolean(currentConfig.flushOnRequest),
   });
+  policy.configure(cfg.collector, cfg.token, serviceName(), cfg.policyPollSeconds, applyPolicy);
+}
+
+function applyPolicy(policyData) {
+  currentConfig = baseConfig.withPolicy(policyData);
+  return currentConfig;
+}
+
+function syncPolicy(timeoutMs) {
+  return policy.syncOnce(timeoutMs);
 }
 
 function setConfig(cfg) {
-  currentConfig = cfg instanceof Config ? cfg : new Config(cfg || {});
+  baseConfig = cfg instanceof Config ? cfg : new Config(cfg || {});
+  currentConfig = baseConfig;
   configureTelemetry(currentConfig);
   return currentConfig;
 }
@@ -103,7 +120,7 @@ function emit(ctx, ruleSpec, sink, sinkValue, source, opts = {}) {
   } = opts;
   const { rule: ruleName, cwe, kind, confidence, message, severity: explicitSeverity } = ruleSpec;
   const cfg = currentConfig;
-  if (cfg.disabled.has(ruleName)) {
+  if (!cfg.enabled || cfg.disabled.has(ruleName)) {
     return null;
   }
 
@@ -141,7 +158,9 @@ function emit(ctx, ruleSpec, sink, sinkValue, source, opts = {}) {
     },
     service: serviceName(),
     mode: cfg.mode,
-    blocked: Boolean(blockable && cfg.mode === 'block' && kind === 'exploit'),
+    blocked: cfg.shouldBlock(ruleName, kind, blockable),
+    ...(cfg.environment ? { environment: cfg.environment } : {}),
+    ...(cfg.release ? { release: cfg.release } : {}),
     ...identity.fields(),
   };
 
@@ -173,6 +192,7 @@ function guarded(analyzeFn) {
 
 function install(overrides = {}) {
   const cfg = Config.fromEnv(overrides);
+  baseConfig = cfg;
   currentConfig = cfg;
   if (!cfg.enabled) {
     return false;
@@ -207,6 +227,7 @@ function uninstall() {
 }
 
 function reset() {
+  policy.reset();
   reporter.reset();
   coverage.reset();
   sender.reset();
@@ -219,6 +240,8 @@ module.exports = {
   isInstalled,
   config,
   setConfig,
+  applyPolicy,
+  syncPolicy,
   serviceName,
   emit,
   guarded,

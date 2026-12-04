@@ -98,6 +98,7 @@ public final class SnapStartSupport {
     public static void beforeCheckpoint() {
         try {
             RuntimeEngine.flush(Config.DEFAULT_FLUSH_TIMEOUT_MS);
+            PolicyPoller.prepareForCheckpoint();
             TelemetrySender.prepareForCheckpoint();
             RouteCoverage.prepareForCheckpoint();
         } catch (Throwable err) {
@@ -112,6 +113,7 @@ public final class SnapStartSupport {
         try {
             TelemetrySender.afterRestore();
             RouteCoverage.afterRestore();
+            PolicyPoller.afterRestore();
             Config current = RuntimeEngine.config();
             if (current != null) {
                 RuntimeEngine.setConfig(current);

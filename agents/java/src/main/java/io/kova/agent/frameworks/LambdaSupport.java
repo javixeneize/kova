@@ -280,7 +280,7 @@ public final class LambdaSupport {
             return null;
         }
         ParsedEvent parsed = parseEvent(event);
-        if (parsed == null) {
+        if (parsed == null || !RuntimeEngine.config().shouldInspectPath(parsed.rawPath)) {
             return null;
         }
         Map<String, Object> loc = handlerLocation(handler);

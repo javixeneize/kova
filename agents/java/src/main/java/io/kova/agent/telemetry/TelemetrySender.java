@@ -40,6 +40,8 @@ public final class TelemetrySender {
 
     private static volatile String baseUrl = null;
     private static volatile String token = "";
+    private static volatile String environment = "";
+    private static volatile String release = "";
     private static volatile int requestTimeoutMs = TIMEOUT_MS;
     private static volatile boolean hitsUnsupported = false;
 
@@ -87,10 +89,15 @@ public final class TelemetrySender {
     }
 
     public static void configure(String collector, String authToken) {
-        configure(collector, authToken, TIMEOUT_MS);
+        configure(collector, authToken, TIMEOUT_MS, "", "");
     }
 
     public static void configure(String collector, String authToken, int reqTimeoutMs) {
+        configure(collector, authToken, reqTimeoutMs, "", "");
+    }
+
+    public static void configure(String collector, String authToken, int reqTimeoutMs,
+                                 String envTag, String releaseTag) {
         hitsUnsupported = false;
         requestTimeoutMs = Math.max(50, Math.min(TIMEOUT_MS, reqTimeoutMs));
         if (collector != null && !collector.trim().isEmpty()) {
@@ -105,6 +112,8 @@ public final class TelemetrySender {
             baseUrl = null;
         }
         token = authToken == null ? "" : authToken.trim();
+        environment = envTag == null ? "" : envTag.trim();
+        release = releaseTag == null ? "" : releaseTag.trim();
     }
 
     private static void ensureWorker() {
@@ -174,6 +183,14 @@ public final class TelemetrySender {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("service", service);
         payload.put("framework", framework);
+        String env = environment;
+        if (env != null && !env.isEmpty()) {
+            payload.put("environment", env);
+        }
+        String rel = release;
+        if (rel != null && !rel.isEmpty()) {
+            payload.put("release", rel);
+        }
         payload.putAll(Identity.fields());
         payload.put("routes", routes);
         final String url = target + "/api/routes";
@@ -357,6 +374,8 @@ public final class TelemetrySender {
     public static void reset() {
         baseUrl = null;
         token = "";
+        environment = "";
+        release = "";
         requestTimeoutMs = TIMEOUT_MS;
         hitsUnsupported = false;
         QUEUE.clear();

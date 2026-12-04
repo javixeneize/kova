@@ -95,7 +95,7 @@ public final class FrameworkTransformers {
         @Advice.OnMethodEnter
         public static ContextHolder.Scope onEnter(@Advice.Argument(0) Object req,
                                                   @Advice.Argument(1) Object res) {
-            if (ContextHolder.current() != null) {
+            if (ContextHolder.current() != null || !ServletSupport.shouldInspectRequest(req)) {
                 return null;
             }
             RequestContext ctx = ServletSupport.buildContext(req, "servlet");
@@ -199,7 +199,7 @@ public final class FrameworkTransformers {
     public static final class WebFluxHandleAdvice {
         @Advice.OnMethodEnter
         public static ContextHolder.Scope onEnter(@Advice.Argument(0) Object exchange) {
-            if (ContextHolder.current() != null) return null;
+            if (ContextHolder.current() != null || !WebFluxSupport.shouldInspectExchange(exchange)) return null;
             RequestContext ctx = WebFluxSupport.buildContext(exchange);
             return ContextHolder.enter(ctx, true);
         }

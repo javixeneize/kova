@@ -1,13 +1,14 @@
 'use strict';
 
 const agent = require('./agent');
-const { Config, detectServerlessPlatform, isServerless, serverlessServiceName } = require('./config');
+const { Config, detectServerlessPlatform, globMatch, isServerless, serverlessServiceName } = require('./config');
 const context = require('./context');
 const coverage = require('./coverage');
 const { KovaBlocked } = require('./errors');
 const frames = require('./frames');
 const hook = require('./hook');
 const identity = require('./identity');
+const policy = require('./policy');
 const reporter = require('./reporter');
 const { RULES, SEVERITY_ORDER } = require('./rules');
 const sarif = require('./sarif');
@@ -26,12 +27,15 @@ module.exports = {
   isInstalled: agent.isInstalled,
   config: agent.config,
   setConfig: agent.setConfig,
+  applyPolicy: agent.applyPolicy,
+  syncPolicy: agent.syncPolicy,
   serviceName: agent.serviceName,
   emit: agent.emit,
   guarded: agent.guarded,
   flush: agent.flush,
   wrapLambda: frameworks.lambda.wrapHandler,
   Config,
+  globMatch,
   detectServerlessPlatform,
   isServerless,
   serverlessServiceName,
@@ -44,6 +48,7 @@ module.exports = {
   frameworks,
   hook,
   identity,
+  policy,
   reporter,
   responses,
   sarif,

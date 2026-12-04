@@ -15,6 +15,8 @@ const FLUSH_INTERVAL_MS = 150;
 
 let baseUrl = null;
 let token = '';
+let environment = '';
+let release = '';
 let requestTimeoutMs = REQUEST_TIMEOUT_MS;
 let queue = [];
 let flushTimer = null;
@@ -197,6 +199,8 @@ function configure(collector, authToken = '', opts = {}) {
     baseUrl = null;
   }
   token = String(authToken || '').trim();
+  environment = String((opts && opts.environment) || '').trim();
+  release = String((opts && opts.release) || '').trim();
   const configuredTimeout = opts && opts.requestTimeoutMs !== undefined ? opts.requestTimeoutMs : REQUEST_TIMEOUT_MS;
   requestTimeoutMs = Math.max(50, Math.min(REQUEST_TIMEOUT_MS, Number(configuredTimeout) || REQUEST_TIMEOUT_MS));
 
@@ -230,6 +234,8 @@ function sendRoutes(service, framework, routes, timeoutMs = null) {
   const payload = {
     service,
     framework,
+    ...(environment ? { environment } : {}),
+    ...(release ? { release } : {}),
     ...identity.fields(),
     routes,
   };
@@ -313,6 +319,8 @@ function reset() {
   }
   baseUrl = null;
   token = '';
+  environment = '';
+  release = '';
   requestTimeoutMs = REQUEST_TIMEOUT_MS;
   queue = [];
   inFlight.clear();

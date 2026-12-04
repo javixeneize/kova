@@ -1,6 +1,7 @@
 package io.kova.agent.frameworks;
 
 import io.kova.agent.Log;
+import io.kova.agent.RuntimeEngine;
 import io.kova.agent.context.RequestContext;
 import io.kova.agent.context.Source;
 import io.kova.agent.sources.SourceExtractor;
@@ -18,6 +19,17 @@ public final class WebFluxSupport {
             "org.springframework.web.reactive.HandlerMapping.bestMatchingPattern";
 
     private WebFluxSupport() {}
+
+    public static boolean shouldInspectExchange(Object exchange) {
+        Object request = ServletSupport.invoke(exchange, "getRequest", null, null);
+        String path = "/";
+        Object uriObj = ServletSupport.invoke(request, "getURI", null, null);
+        if (uriObj instanceof URI) {
+            URI u = (URI) uriObj;
+            if (u.getPath() != null && !u.getPath().isEmpty()) path = u.getPath();
+        }
+        return RuntimeEngine.config().shouldInspectPath(path);
+    }
 
     public static RequestContext buildContext(Object exchange) {
         Object request = ServletSupport.invoke(exchange, "getRequest", null, null);
