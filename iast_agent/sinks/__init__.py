@@ -137,7 +137,7 @@ _SENSITIVE_PARAM_WORDS = ("password", "passwd", "secret", "token", "api_key", "a
 def guarded(analyze: Callable[[RequestContext], Optional[dict]]) -> None:
     """Run a sink's analysis for the current request without ever breaking the app.
     Raises IastBlocked when the finding must be blocked."""
-    if busy():
+    if not config().enabled or busy():
         return
     ctx = current()
     if ctx is None:
@@ -417,7 +417,7 @@ def emit(ctx: RequestContext, rule: tuple, sink: str, sink_value: str, source: S
     known = RULES.get(name)
     severity = known.severity if known is not None else "medium"
     cfg = config()
-    if name in cfg.disabled:
+    if not cfg.enabled or name in cfg.disabled:
         return None
     value = source.value
     if value and (redact or _is_sensitive_source(source)):
@@ -437,9 +437,13 @@ def emit(ctx: RequestContext, rule: tuple, sink: str, sink_value: str, source: S
         "request": {"method": ctx.method, "path": ctx.path, "framework": ctx.framework},
         "service": cfg.service or _script_name(),
         "mode": cfg.mode,
-        "blocked": blockable and cfg.mode == "block" and kind == "exploit",
+        "blocked": cfg.should_block(name, kind, blockable),
         **identity.fields(),
     }
+    if cfg.environment:
+        finding["environment"] = cfg.environment
+    if cfg.release:
+        finding["release"] = cfg.release
     if finding["blocked"]:
         ctx.notes["blocked"] = finding
     reporter.record(finding, cfg.output, quiet=cfg.quiet, location=location, repeat=repeat)

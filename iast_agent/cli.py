@@ -29,6 +29,16 @@ def run_main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--collector", default=os.environ.get("IAST_COLLECTOR"),
                         help="URL of kova-server, e.g. http://localhost:8800: findings are sent there as they happen")
     parser.add_argument("--token", default=os.environ.get("IAST_TOKEN"), help="token for the collector")
+    parser.add_argument("--env", dest="environment", default=os.environ.get("IAST_ENV"),
+                        help="deployment environment tag (e.g. production, staging, ci)")
+    parser.add_argument("--release", default=os.environ.get("IAST_RELEASE"),
+                        help="deployed version or commit SHA (e.g. v1.4.2)")
+    parser.add_argument("--block-rules", default=os.environ.get("IAST_BLOCK_RULES"),
+                        help="comma-separated allowlist of rules to block in block mode")
+    parser.add_argument("--unblock-rules", default=os.environ.get("IAST_UNBLOCK_RULES"),
+                        help="comma-separated rules removed from blocking (still reported)")
+    parser.add_argument("--exclude-paths", default=os.environ.get("IAST_EXCLUDE_PATHS"),
+                        help="comma-separated path glob patterns to skip (e.g. /health,/static/*)")
     parser.add_argument("--fail-on", choices=sarif.SEVERITY_ORDER,
                         help="exit with 1 if there is a finding this severe or worse (for CI)")
     parser.add_argument("--append", action="store_true", help="keep the findings of earlier runs")
@@ -54,6 +64,16 @@ def run_main(argv: Optional[List[str]] = None) -> int:
         env["IAST_COLLECTOR"] = args.collector
     if args.token:
         env["IAST_TOKEN"] = args.token
+    if args.environment:
+        env["IAST_ENV"] = args.environment
+    if args.release:
+        env["IAST_RELEASE"] = args.release
+    if args.block_rules:
+        env["IAST_BLOCK_RULES"] = args.block_rules
+    if args.unblock_rules:
+        env["IAST_UNBLOCK_RULES"] = args.unblock_rules
+    if args.exclude_paths:
+        env["IAST_EXCLUDE_PATHS"] = args.exclude_paths
 
     try:
         child = subprocess.Popen(command, env=env)

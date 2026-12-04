@@ -8,6 +8,7 @@ from typing import List
 from urllib.parse import urlsplit
 
 from .. import frames, importhook, log, routes
+from ..agent import config
 from ..context import SKIP_HEADERS, RequestContext, Source, begin, current, end
 from ..errors import IastBlocked
 from ..sinks import responses
@@ -48,6 +49,12 @@ def _patch(flask) -> None:
     @functools.wraps(original)
     def full_dispatch_request(self, *args, **kwargs):
         routes.report_flask(self)
+        try:
+            excluded = not config().should_inspect_path(flask.request.path)
+        except Exception:
+            excluded = False
+        if excluded:
+            return original(self, *args, **kwargs)
         token = None
         ctx = None
         try:
