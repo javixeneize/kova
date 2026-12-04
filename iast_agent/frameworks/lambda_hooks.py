@@ -377,7 +377,7 @@ def wrap_handler(handler: Callable) -> Callable:
             if not config().enabled:
                 return await handler(event, lambda_ctx, *args, **kwargs)
             parsed = parse_event(event)
-            if parsed is None:
+            if parsed is None or not config().should_inspect_path(parsed.raw_path):
                 return await handler(event, lambda_ctx, *args, **kwargs)
 
             _report_route_once(parsed, location)
@@ -409,7 +409,7 @@ def wrap_handler(handler: Callable) -> Callable:
         if not config().enabled:
             return handler(event, lambda_ctx, *args, **kwargs)
         parsed = parse_event(event)
-        if parsed is None:
+        if parsed is None or not config().should_inspect_path(parsed.raw_path):
             return handler(event, lambda_ctx, *args, **kwargs)
 
         _report_route_once(parsed, location)

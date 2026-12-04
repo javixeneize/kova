@@ -13,6 +13,7 @@ import sys
 from typing import List
 from urllib.parse import parse_qsl
 
+from .agent import config
 from .context import SKIP_HEADERS, RequestContext, Source, begin, end
 from .errors import IastBlocked
 from .frameworks import parse_cookies
@@ -57,7 +58,10 @@ class IastMiddleware:
         self.app = app
 
     def __call__(self, environ, start_response):
-        ctx = RequestContext("wsgi", environ.get("REQUEST_METHOD", "GET"), environ.get("PATH_INFO", "/"),
+        path = environ.get("PATH_INFO", "/")
+        if not config().should_inspect_path(path):
+            return self.app(environ, start_response)
+        ctx = RequestContext("wsgi", environ.get("REQUEST_METHOD", "GET"), path,
                              lambda: _sources(environ))
         token = begin(ctx)
         headers_sent = False

@@ -12,6 +12,7 @@ from typing import List
 from urllib.parse import parse_qsl, urlsplit
 
 from .. import frames, importhook, log, routes
+from ..agent import config
 from ..context import SKIP_HEADERS, RequestContext, Source, begin, current, end
 from ..errors import IastBlocked
 from ..sinks import responses
@@ -38,6 +39,8 @@ def _patch_app(module) -> None:
         if scope.get("type") != "http" or current() is not None:
             return await original(self, scope, receive, send)
         routes.report_starlette(self)
+        if not config().should_inspect_path(scope.get("path", "/")):
+            return await original(self, scope, receive, send)
         body = _Body()
         reply = None
         token = None

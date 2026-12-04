@@ -29,6 +29,8 @@ _pending_findings = 0
 _queue: "queue.Queue[dict]" = queue.Queue(maxsize=1000)
 _url: Optional[str] = None
 _token = ""
+_environment = ""
+_release = ""
 _request_timeout = _DEFAULT_TIMEOUT
 _thread: Optional[threading.Thread] = None
 _pid = 0
@@ -80,8 +82,9 @@ def _effective_timeout(timeout: Optional[float] = None) -> float:
     return max(0.05, min(_DEFAULT_TIMEOUT, base))
 
 
-def configure(collector: str, token: str = "", request_timeout: Optional[float] = None) -> None:
-    global _url, _token, _request_timeout, _atexit_registered, _hits_unsupported
+def configure(collector: str, token: str = "", request_timeout: Optional[float] = None,
+              environment: str = "", release: str = "") -> None:
+    global _url, _token, _environment, _release, _request_timeout, _atexit_registered, _hits_unsupported
     _hits_unsupported = False
     if collector:
         try:
@@ -92,6 +95,8 @@ def configure(collector: str, token: str = "", request_timeout: Optional[float] 
     else:
         _url = None
     _token = (token or "").strip()
+    _environment = (environment or "").strip()
+    _release = (release or "").strip()
     _request_timeout = _DEFAULT_TIMEOUT if request_timeout is None else max(0.05, min(_DEFAULT_TIMEOUT, float(request_timeout)))
     if _url and not _atexit_registered:
         atexit.register(flush)
@@ -104,6 +109,10 @@ def send_routes(service: str, framework: str, routes: List[dict], timeout: Optio
         return
     target = _url[: -len("/api/findings")] + "/api/routes" if _url.endswith("/api/findings") else _url
     payload = {"service": service, "framework": framework, **identity.fields(), "routes": routes}
+    if _environment:
+        payload["environment"] = _environment
+    if _release:
+        payload["release"] = _release
     req_timeout = _effective_timeout(timeout)
 
     def _deliver() -> None:
@@ -248,10 +257,12 @@ def _work(q: "queue.Queue[dict]") -> None:
 
 def reset() -> None:
     """Clear sender configuration and pending state (primarily for tests)."""
-    global _url, _token, _request_timeout, _hits_unsupported, _pending_findings, _route_threads
+    global _url, _token, _environment, _release, _request_timeout, _hits_unsupported, _pending_findings, _route_threads
     with _idle_cond:
         _url = None
         _token = ""
+        _environment = ""
+        _release = ""
         _request_timeout = _DEFAULT_TIMEOUT
         _hits_unsupported = False
         _route_threads = []

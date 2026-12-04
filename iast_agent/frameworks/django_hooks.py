@@ -12,6 +12,7 @@ from typing import List
 from urllib.parse import urlsplit
 
 from .. import frames, importhook, log, routes
+from ..agent import config
 from ..context import SKIP_HEADERS, RequestContext, Source, begin, end
 from ..errors import IastBlocked
 from ..sinks import responses
@@ -169,6 +170,8 @@ def _begin(request):
     except Exception:
         pass
     try:
+        if not config().should_inspect_path(request.path):
+            return None, None
         ctx = RequestContext(
             "django", request.method or "GET", request.path, lambda: _sources(request),
             stamp=lambda: (getattr(request, "resolver_match", None) is not None,

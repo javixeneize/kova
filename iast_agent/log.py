@@ -19,6 +19,11 @@ def info(message: str, *args) -> None:
         pass
 
 
+def debug(message: str, *args) -> None:
+    if _debug():
+        info(message, *args)
+
+
 def exception(message: str, *args) -> None:
     if _debug():
         info(message, *args)

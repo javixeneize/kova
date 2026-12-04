@@ -33,4 +33,18 @@ def wrap_lambda(handler):
     return lambda_hooks.wrap_handler(handler)
 
 
-__all__ = ["IastBlocked", "start", "flush", "wrap_lambda", "__version__"]
+def apply_policy(policy_data):
+    """Apply a live policy dictionary on top of the startup configuration."""
+    from . import agent
+
+    return agent.apply_policy(policy_data)
+
+
+def sync_policy(timeout=3.0):
+    """Synchronously poll the collector's live policy endpoint once."""
+    from . import agent
+
+    return agent.sync_policy(timeout=timeout)
+
+
+__all__ = ["IastBlocked", "start", "flush", "wrap_lambda", "apply_policy", "sync_policy", "__version__"]

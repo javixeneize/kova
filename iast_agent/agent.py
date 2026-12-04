@@ -8,19 +8,36 @@ import threading
 import time
 from typing import Optional
 
-from . import log, reporter, sender
+from . import log, policy, reporter, sender
 from .config import Config
 
 _lock = threading.RLock()
+_base_config: Optional[Config] = None
 _config: Optional[Config] = None
 _started = False
 
 
 def config() -> Config:
-    global _config
+    global _config, _base_config
     if _config is None:
-        _config = Config.from_env()
+        _base_config = Config.from_env()
+        _config = _base_config
     return _config
+
+
+def apply_policy(policy_data: Optional[dict]) -> Config:
+    """Overlay a live policy onto the baseline startup configuration atomically."""
+    global _config, _base_config
+    with _lock:
+        base = _base_config if _base_config is not None else config()
+        _base_config = base
+        _config = base.with_policy(policy_data)
+        return _config
+
+
+def sync_policy(timeout: float = 3.0) -> bool:
+    """Synchronously poll the collector's live policy endpoint once."""
+    return policy.sync_once(timeout=timeout)
 
 
 def flush(timeout_ms: Optional[int] = None) -> None:
@@ -57,11 +74,12 @@ def _on_request_end(ctx) -> None:
 
 
 def start(**overrides) -> Config:
-    global _config, _started
+    global _config, _base_config, _started
     with _lock:
         if _started and _config is not None:
             return _config
         cfg = Config.from_env(**overrides)
+        _base_config = cfg
         _config = cfg
         if not cfg.enabled:
             return cfg
@@ -69,7 +87,7 @@ def start(**overrides) -> Config:
 
         from .frameworks import django_hooks, flask_hooks, lambda_hooks, starlette_hooks
         from .sinks import (code, commands, deserialize, files, hashes, ldap, mongo, mysql, network, postgres, regexes,
-                            sqlite, templates, xmlparsers)
+                            sqlite, templates, xmlparsers, _script_name)
 
         installers = [commands.install, sqlite.install, mysql.install, postgres.install, mongo.install, ldap.install,
                       files.install, network.install, code.install, templates.install, deserialize.install,
@@ -84,7 +102,20 @@ def start(**overrides) -> Config:
                 log.exception("could not install %s", install.__module__)
         if cfg.collector:
             req_timeout = min(5.0, cfg.flush_timeout_ms / 1000.0) if cfg.flush_on_request else 5.0
-            sender.configure(cfg.collector, cfg.token, request_timeout=req_timeout)
+            sender.configure(
+                cfg.collector,
+                cfg.token,
+                request_timeout=req_timeout,
+                environment=cfg.environment,
+                release=cfg.release,
+            )
+            policy.configure(
+                cfg.collector,
+                cfg.token,
+                cfg.service or _script_name(),
+                cfg.policy_poll_seconds,
+                apply_policy,
+            )
             from . import context
 
             context.on_request_end(_on_request_end)
