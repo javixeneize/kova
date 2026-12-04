@@ -8,7 +8,7 @@ import java.util.Map;
  */
 public final class Identity {
     public static final String LANGUAGE = "java";
-    public static final String AGENT_VERSION = "0.2.0";
+    public static final String AGENT_VERSION = "0.3.0";
 
     private Identity() {}
 

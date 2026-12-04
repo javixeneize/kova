@@ -28,7 +28,7 @@ Every finding and every route list says which agent sent it:
 | Field | Example | Meaning |
 |---|---|---|
 | `language` | `python`, `nodejs`, `java`, `go` | the language the agent reports for |
-| `agent_version` | `0.2.0` | the agent's version |
+| `agent_version` | `0.3.0` | the agent's version |
 | `runtime` | `CPython 3.13.7`, `node v22.11.0` | what the app runs on |
 | `environment` | `production`, `staging`, `ci` | optional deployment environment tag (`IAST_ENV`, stored lowercase) |
 | `release` | `v1.4.2`, `a1b2c3d` | optional deployed version or commit SHA (`IAST_RELEASE`) |

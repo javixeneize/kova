@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/node.js-18%2B-339933?logo=nodedotjs&logoColor=white" alt="Node.js 18+">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white" alt="Python 3.9+">
   <img src="https://img.shields.io/badge/go-1.22%2B-00add8?logo=go&logoColor=white" alt="Go 1.22+">
-  <img src="https://img.shields.io/badge/rules-16%2B%20OWASP-be123c" alt="16+ OWASP rules">
+  <img src="https://img.shields.io/badge/rules-18%2B%20OWASP-be123c" alt="18+ OWASP rules">
   <img src="https://img.shields.io/badge/deps-zero%20runtime-22b8d9" alt="Zero runtime agent dependencies">
 </p>
 
@@ -140,7 +140,7 @@ Views, live hot-reload policies, **real-time webhooks** (Slack, Discord, Microso
 <a id="what-it-catches"></a>
 ## 🛡️ Rules & CI
 
-Kova ships with **16+ built-in OWASP rules** validated across all agents against a shared cross-language conformance suite ([`spec/vectors/`](spec/vectors)):
+Kova ships with **18+ built-in OWASP rules** validated across all agents against a shared cross-language conformance suite ([`spec/vectors/`](spec/vectors)):
 
 - **Injection:** SQL · NoSQL (MongoDB) · LDAP / JNDI · OS command & argument · Code (`eval`/`vm`) · Template (Jinja2, SpEL, EJS/Pug/Handlebars/Nunjucks)
 - **Server-side & files:** Path traversal · SSRF (with redirect & IPv6 bypass checks) · XXE

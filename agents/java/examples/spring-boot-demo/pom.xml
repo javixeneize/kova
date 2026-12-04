@@ -13,7 +13,7 @@
 
   <groupId>com.example</groupId>
   <artifactId>kova-spring-demo</artifactId>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
 
   <name>Kova Spring Boot Demo</name>
   <description>Unmodified Spring Boot 3 demo application instrumented at runtime via -javaagent:kova-agent.jar</description>

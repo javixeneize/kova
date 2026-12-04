@@ -32,7 +32,7 @@ python -m iast_server
 It prints where it listens and which database it uses:
 
 ```text
-Kova 0.2.0 on http://localhost:8800 (database: /path/to/iast.db)
+Kova 0.3.0 on http://localhost:8800 (database: /path/to/iast.db)
 ```
 
 Or run with **Docker / Docker Compose**:

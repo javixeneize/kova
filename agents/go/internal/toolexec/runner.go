@@ -21,7 +21,7 @@ const (
 	EnvDebug = "KOVA_TOOLEXEC_DEBUG"
 
 	// ToolVersionStamp differentiates instrumented build cache entries from standard `go build`.
-	ToolVersionStamp = "kova=0.2.0"
+	ToolVersionStamp = "kova=0.3.0"
 )
 
 // Run executes the `-toolexec` wrapper for an underlying Go toolchain command (`args[0]` is the tool path).

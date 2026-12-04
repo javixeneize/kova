@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-04
+
 ### Added
 - **Modern API security rules across all 4 agents (`cors-misconfiguration` & `insecure-jwt`)**:
   - **`cors-misconfiguration` (CWE-942, `high`, blockable)**: detects untrusted cross-site `Origin` reflection or `'null'` origin paired with `Access-Control-Allow-Credentials: true` (`exploit`), plus wildcard `*` + credentials (`vulnerable`), while avoiding false positives on same-site SPA origins, localhost dev, and public `*` APIs without credentials.
