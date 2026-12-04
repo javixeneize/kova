@@ -114,14 +114,14 @@ The home screen lists every application that has reported findings or routes.
 
 ![The applications home](images/applications.png)
 
-- **Stacking filters**: filter by **Language**, **Framework** (scoped to the chosen language),
-  **Max severity**, and **Attacks** outcome (*Exploited*, *All blocked*, *No attacks*). Each option
-  displays the live matching count.
+- **Stacking filters**: filter by **Environment** (when apps report `IAST_ENV`), **Language**,
+  **Framework** (scoped to the chosen language), **Max severity**, and **Attacks** outcome
+  (*Exploited*, *All blocked*, *No attacks*). Each option displays the live matching count.
 - **Summary tiles**: **Open vulnerabilities** and **Attacks** total the currently filtered apps.
   Clicking the total or any severity box opens the Vulnerabilities table pre-scoped to those apps;
   clicking the Attacks tile opens their attack log.
-- **App cards**: show language/framework tags, open count by severity, top issue, attack summary, and
-  sorting by *Severity*, *Most attacked*, *Recent*, or *A–Z*.
+- **App cards**: show language, framework, environment, and release tags, open count by severity,
+  top issue, attack summary, and sorting by *Severity*, *Most attacked*, *Recent*, or *A–Z*.
 
 ### 📱 Inside an app
 
@@ -160,6 +160,20 @@ Hover a link to follow its path and inspect the finding, click a link to open it
 endpoint or sink box to filter Vulnerabilities, or export a self-contained **SVG**.
 
 ![The map of endpoints and dangerous calls](images/map.png)
+
+**Protection.** Live hot-reload policy editor (available both globally across all apps via the
+`*` default policy and per-application as an override). Changes take effect automatically on every
+connected Python, Node.js, Java, and Go agent (default poll interval: 30 s) **without restarting**:
+
+- **Agent kill-switch & mode**: toggle between *Inherit env*, *Active*, or *Paused*, and switch
+  between *Report (IAST)* and *Block (RASP)* live.
+- **Per-rule RASP blocking**: in `block` mode, **all blockable exploit rules default to ON**.
+  Toggle any individual rule off to downgrade it to *Report only* (`unblock_rules`) while keeping
+  every other rule actively blocked, or silence any rule completely (`disabled_rules`).
+- **Excluded paths**: add or remove glob patterns (`/health`, `/metrics`, `/static/*`) with
+  one-click presets to skip instrumentation completely on noisy or latency-critical endpoints.
+- **Reset to defaults**: clear a service or global policy override to revert agents back to their
+  startup `IAST_*` environment variables.
 
 **Live.** Real-time SSE feed starting from *"From now"* (or switchable to `15m`, `1h`, `24h`, `7d`
 history), with pause/resume buffering, kind filters (*All*, *Exploits*, *Blocked*, *Vulnerable*), and
@@ -208,8 +222,13 @@ The three agent routes are a protocol of their own, for agents in any language: 
 | `POST /api/findings` | Ingest one finding or a batch of up to `1000` (agents) |
 | `POST /api/routes` | Register discovered routes for an app, up to `1000` per batch (agents) |
 | `POST /api/hits` | Report per-route request hit counts (agents) |
-| `GET /api/summary` | Global or single-app (`service=`) counts, severities, rules, and top open paths |
-| `GET /api/findings` | List findings; supports `view=vulnerabilities` (twin folding), `service`, `services` (comma list), `severity`, `rule`, `kind`, `status`, `path` (exact or route template), `sink`, `exclude_fp=1`, `q`, `sort`, `order`, `limit` |
+| `GET /api/policy?service=<name>` | Fetch effective live protection policy with `ETag` / `304` (agents; honors `--token`) |
+| `GET /api/policies` | List all stored policies (`*` global + per-service) and rule metadata |
+| `GET /api/policy/<service>` | Fetch raw override, global default, and resolved effective policy for one app (`*` for global) |
+| `PUT /api/policy/<service>` | Create or update a live runtime policy (`enabled`, `mode`, `block_rules`, `unblock_rules`, `disabled_rules`, `exclude_paths`) |
+| `DELETE /api/policy/<service>` | Delete a stored policy override (reverts agents to global/local env defaults) |
+| `GET /api/summary` | Global or single-app (`service=`, optional `environment=`) counts, severities, rules, environments, and top open paths |
+| `GET /api/findings` | List findings; supports `view=vulnerabilities` (twin folding), `service`, `services` (comma list), `environment`, `severity`, `rule`, `kind`, `status`, `path` (exact or route template), `sink`, `exclude_fp=1`, `q`, `sort`, `order`, `limit` |
 | `GET /api/findings/<id>` | Full finding detail with `notes`, recent `events`, and `related` findings |
 | `PATCH /api/findings/<id>` | Update triage status (`{"status": "fixed", "note": "..."}`) |
 | `POST /api/findings/bulk` | Bulk-update status (`{"ids": [...], "status": "...", "note": "..."}`) |

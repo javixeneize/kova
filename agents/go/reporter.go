@@ -37,6 +37,8 @@ type Finding struct {
 	Language     string      `json:"language"`
 	AgentVersion string      `json:"agent_version"`
 	Runtime      string      `json:"runtime"`
+	Environment  string      `json:"environment,omitempty"`
+	Release      string      `json:"release,omitempty"`
 	Time         string      `json:"time"`
 	PID          int         `json:"pid"`
 }

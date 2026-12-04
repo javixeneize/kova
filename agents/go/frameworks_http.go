@@ -90,13 +90,13 @@ func HTTPMiddleware(framework string, next http.Handler) http.Handler {
 		framework = "net/http"
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !ActiveConfig().Enabled {
-			next.ServeHTTP(w, r)
-			return
-		}
 		path := "/"
 		if r.URL != nil && r.URL.Path != "" {
 			path = r.URL.Path
+		}
+		if !ActiveConfig().ShouldInspectPath(path) {
+			next.ServeHTTP(w, r)
+			return
 		}
 		var peekedBody []byte
 		if r.Body != nil && r.Body != http.NoBody {

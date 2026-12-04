@@ -228,6 +228,10 @@ func HandleGinContext(c any) {
 	if req.URL != nil && req.URL.Path != "" {
 		path = req.URL.Path
 	}
+	if !ActiveConfig().ShouldInspectPath(path) {
+		invokeZeroArgMethod(c, "Next")
+		return
+	}
 	var peekedBody []byte
 	if req.Body != nil && req.Body != http.NoBody {
 		peekedBody = PeekAndRestoreBody(req)
@@ -520,16 +524,16 @@ func DiscoverFiberRoutes(app any) []RouteEntry {
 // RunFiberRequest wraps a Fiber/fasthttp request handler with Kova context tracking, source
 // extraction, response inspection (XSS/redirect/cookies), route coverage, and RASP 403 blocking.
 func RunFiberRequest(req FiberRequest, next func() (FiberResponse, error)) (resp FiberResponse, err error) {
-	if !ActiveConfig().Enabled {
+	path := req.Path
+	if path == "" {
+		path = "/"
+	}
+	if !ActiveConfig().ShouldInspectPath(path) {
 		return next()
 	}
 	method := strings.ToUpper(strings.TrimSpace(req.Method))
 	if method == "" {
 		method = http.MethodGet
-	}
-	path := req.Path
-	if path == "" {
-		path = "/"
 	}
 	routePattern := req.RoutePattern
 

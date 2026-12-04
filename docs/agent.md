@@ -66,6 +66,11 @@ kova --collector http://localhost:8800 --service shop -- python manage.py runser
 | `--service NAME` | `IAST_SERVICE`, else script name | Application name shown in the dashboard |
 | `--token TOKEN` | `IAST_TOKEN` | Bearer token when `kova-server` was started with `--token` |
 | `--mode report\|block` | `report` | `block` stops exploits before execution and returns HTTP `403` |
+| `--env NAME` | `IAST_ENV` | Deployment environment tag (e.g. `production`, `staging`, `ci`) |
+| `--release TAG` | `IAST_RELEASE` | Deployed version or commit SHA (e.g. `v1.4.2`) |
+| `--block-rules LIST` | `IAST_BLOCK_RULES` | Optional comma-separated allowlist of rules to block in `block` mode |
+| `--unblock-rules LIST` | `IAST_UNBLOCK_RULES` | Comma-separated rules removed from blocking (still detected & reported) |
+| `--exclude-paths LIST` | `IAST_EXCLUDE_PATHS` | Comma-separated glob patterns to skip completely (e.g. `/health,/static/*`) |
 | `--output FILE` | `iast-findings.jsonl` | JSON lines file where findings are appended |
 | `--sarif FILE` | Next to `--output` | SARIF 2.1.0 file generated when the command exits |
 | `--fail-on SEVERITY` | None | Exit with code `1` if any finding is at least this severe (`critical`, `high`, `medium`, `low`) |
@@ -198,7 +203,13 @@ Launcher flags populate these environment variables; when running without `kova`
 | `IAST_COLLECTOR` | None | Collector base URL (`http://` or `https://`); telemetry streams asynchronously |
 | `IAST_SERVICE` | Script name | Application name recorded in findings, routes, and hits |
 | `IAST_TOKEN` | None | Bearer token for `kova-server` (`Authorization: Bearer <token>`) |
-| `IAST_MODE` | `report` | `report` (IAST only) or `block` (IAST + RASP blocking) |
+| `IAST_MODE` | `report` | `report` (IAST only) or `block` (IAST + RASP blocking; all blockable rules enabled by default) |
+| `IAST_BLOCK_RULES` | None *(all blockable)* | Optional comma-separated allowlist of rule IDs to block when `IAST_MODE=block` |
+| `IAST_UNBLOCK_RULES` | None | Comma-separated rule IDs removed from blocking (still detected & reported; overrides `IAST_BLOCK_RULES` and block-all default) |
+| `IAST_EXCLUDE_PATHS` | None | Comma-separated path glob patterns (`*` wildcard) skipped completely (e.g. `/health,/metrics,/static/*`) |
+| `IAST_ENV` | None | Deployment environment tag (e.g. `production`, `staging`, `ci`, stored lowercase) |
+| `IAST_RELEASE` | None | Deployed release version or commit SHA (e.g. `v1.4.2`) |
+| `IAST_POLICY_POLL_SECONDS` | `30` *(`0` in FaaS)* | Live hot-reload policy poll interval against `GET /api/policy` (`0` disables polling; editable in dashboard **Protection** tab) |
 | `IAST_OUTPUT` | `iast-findings.jsonl` | Path for JSON lines output; set `/dev/null` when only using the collector |
 | `IAST_MIN_LENGTH` | `3` | Shorter request values are ignored unless they carry attack syntax or break parsing |
 | `IAST_DISABLE` | None | Comma-separated rule IDs to suppress, e.g. `regex-injection,insecure-cookie` |
@@ -279,9 +290,8 @@ Launcher flags populate these environment variables; when running without `kova`
   or `NO_BACKSLASH_ESCAPES` can affect edge cases.
 - **Stored & DOM XSS**: stored XSS across database round-trips and browser client-side SPA/DOM XSS are outside
   the scope of a single-request backend agent.
-- **Serverless / AWS Lambda**: native FaaS event adapters (API Gateway/ALB) and pre-freeze synchronous
-  telemetry flushing are planned in Phase 4 (`#27`–`#30`). Today, Lambda functions only trigger Kova
-  when wrapped behind an HTTP framework adapter (e.g. Mangum or AWS Lambda Web Adapter), and background
-  telemetry flush is not guaranteed before execution freeze.
+- **Serverless / AWS Lambda**: native HTTP event adapters (API Gateway v1/v2, ALB, Function URLs),
+  Lambda Layers, and freeze-safe synchronous telemetry flush are built in — see
+  [docs/serverless.md](serverless.md).
 - **Regex hook overhead**: the `re` hook inspects regex calls inside requests. For regex-heavy
   workloads, disable it with `IAST_DISABLE=regex-injection`.

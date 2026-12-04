@@ -190,7 +190,13 @@ jobs:
 | `IAST_COLLECTOR` | `collector=` | None | Collector base URL (`http://` or `https://`); telemetry streams asynchronously |
 | `IAST_SERVICE` | `service=` | Main class/JAR | Application name recorded in findings, routes, and hits |
 | `IAST_TOKEN` | `token=` | None | Bearer token for `kova-server` (`Authorization: Bearer <token>`) |
-| `IAST_MODE` | `mode=` | `report` | `report` (IAST only) or `block` (IAST + RASP blocking) |
+| `IAST_MODE` | `mode=` | `report` | `report` (IAST only) or `block` (IAST + RASP blocking; all blockable rules enabled by default) |
+| `IAST_BLOCK_RULES` | `blockRules=` | None *(all blockable)* | Optional allowlist of rule IDs to block (`;` separated in `-javaagent` args, `,` in env) |
+| `IAST_UNBLOCK_RULES` | `unblockRules=` | None | Rule IDs removed from blocking while still reporting (`;` separated in `-javaagent` args, `,` in env) |
+| `IAST_EXCLUDE_PATHS` | `excludePaths=` | None | Path glob patterns (`*` wildcard) skipped completely (e.g. `/health,/static/*`) |
+| `IAST_ENV` | `env=` | None | Deployment environment tag (e.g. `production`, `staging`, `ci`, stored lowercase) |
+| `IAST_RELEASE` | `release=` | None | Deployed release version or commit SHA (e.g. `v1.4.2`) |
+| `IAST_POLICY_POLL_SECONDS` | `policyPollSeconds=` | `30` *(`0` in FaaS)* | Live hot-reload policy poll interval against `GET /api/policy` (`0` disables polling; SnapStart/CRaC safe) |
 | `IAST_OUTPUT` | `output=` | `iast-findings.jsonl` | Path for JSON lines output; set `/dev/null` when only using the collector |
 | `IAST_SARIF` | `sarif=` | None | Optional SARIF 2.1.0 output file written automatically on JVM shutdown |
 | `IAST_MIN_LENGTH` | `minLength=` | `3` | Shorter request values are ignored unless they carry attack syntax or break parsing |

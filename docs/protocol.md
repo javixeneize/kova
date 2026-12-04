@@ -1,14 +1,15 @@
 # 🔌 The agent protocol
 
-Every Kova agent, whatever language it lives in, talks to the collector the same way: three JSON
+Every Kova agent, whatever language it lives in, talks to the collector the same way: four JSON
 endpoints. This page is that contract. The JSON Schemas in [`spec/protocol/`](../spec/protocol)
 say the same thing for machines:
 
-| Endpoint | What the agent sends | Schema |
+| Endpoint | Direction | Schema |
 |---|---|---|
-| `POST /api/findings` | a finding, every time it happens | [`finding.schema.json`](../spec/protocol/finding.schema.json) |
-| `POST /api/routes` | the app's routes, when it starts | [`routes.schema.json`](../spec/protocol/routes.schema.json) |
-| `POST /api/hits` | how many requests each route served | [`hits.schema.json`](../spec/protocol/hits.schema.json) |
+| `POST /api/findings` | agent → collector: a finding, every time it happens | [`finding.schema.json`](../spec/protocol/finding.schema.json) |
+| `POST /api/routes` | agent → collector: the app's routes, when it starts | [`routes.schema.json`](../spec/protocol/routes.schema.json) |
+| `POST /api/hits` | agent → collector: how many requests each route served | [`hits.schema.json`](../spec/protocol/hits.schema.json) |
+| `GET /api/policy?service=<name>` | collector → agent: effective live protection policy (`ETag` / `304`) | [`policy.schema.json`](../spec/protocol/policy.schema.json) |
 
 ## 🧱 The basics
 
@@ -27,8 +28,10 @@ Every finding and every route list says which agent sent it:
 | Field | Example | Meaning |
 |---|---|---|
 | `language` | `python`, `nodejs`, `java`, `go` | the language the agent reports for |
-| `agent_version` | `0.1.0` | the agent's version |
+| `agent_version` | `0.2.0` | the agent's version |
 | `runtime` | `CPython 3.13.7`, `node v22.11.0` | what the app runs on |
+| `environment` | `production`, `staging`, `ci` | optional deployment environment tag (`IAST_ENV`, stored lowercase) |
+| `release` | `v1.4.2`, `a1b2c3d` | optional deployed version or commit SHA (`IAST_RELEASE`) |
 
 The collector keeps `language` on every finding and route, and shows it in `/api/summary`
 (each app's `language`), `/api/findings`, `/api/map` and the exports. Aliases are fine: `node`,
@@ -138,6 +141,36 @@ in, and once more when the app exits.
 ```json
 {"service": "shop", "hits": [{"method": "GET", "path": "/users/:id", "count": 12}]}
 ```
+
+## 🛡️ `GET /api/policy?service=<name>`
+
+Agents poll this endpoint periodically (`IAST_POLICY_POLL_SECONDS`, default `30` s when
+`IAST_COLLECTOR` is set, `0` in FaaS/serverless) with `If-None-Match` (and `Authorization: Bearer`
+when `--token` is enabled) to hot-reload runtime controls without restarting the app:
+
+```json
+{
+  "service": "shop",
+  "version": 2,
+  "source": "service",
+  "enabled": true,
+  "mode": "block",
+  "block_rules": [],
+  "unblock_rules": ["reflected-xss"],
+  "disabled_rules": null,
+  "exclude_paths": ["/health", "/metrics", "/static/*"],
+  "updated_at": "2026-12-04T10:00:00Z"
+}
+```
+
+- **`null` fields** inherit the agent's local startup environment variables (and any global `*` policy
+  defaults are already merged server-side into the effective response).
+- **Default block-all semantics**: in `block` mode, all blockable exploit rules are blocked by
+  default when `block_rules` is empty/null. Adding a rule to `unblock_rules` downgrades it to
+  detect-only without restarting, and takes precedence over `block_rules`.
+- **Caching & fail-open**: responses carry a strong `ETag` (`If-None-Match` returns `304 Not Modified`).
+  Network errors, timeouts, or non-`200` responses leave the agent's current active configuration
+  untouched.
 
 - Prefer the route's **template**, when the framework has matched one: the counts land on it
   exactly, and the number of distinct paths stays small.

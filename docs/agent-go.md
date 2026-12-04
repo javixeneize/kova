@@ -282,7 +282,13 @@ jobs:
 | `IAST_COLLECTOR` | None | Collector base URL (`http://` or `https://`); telemetry streams asynchronously |
 | `IAST_SERVICE` | Binary basename *(or FaaS fn name)* | Service name recorded in findings, routes, and hits |
 | `IAST_TOKEN` | None | Bearer token for `kova-server` (`Authorization: Bearer <token>`) |
-| `IAST_MODE` | `report` | `report` (IAST only) or `block` (IAST + RASP blocking) |
+| `IAST_MODE` | `report` | `report` (IAST only) or `block` (IAST + RASP blocking; all blockable rules enabled by default) |
+| `IAST_BLOCK_RULES` | None *(all blockable)* | Optional comma-separated allowlist of rule IDs to block when `IAST_MODE=block` |
+| `IAST_UNBLOCK_RULES` | None | Comma-separated rule IDs removed from blocking (still detected & reported; overrides `IAST_BLOCK_RULES` and block-all default) |
+| `IAST_EXCLUDE_PATHS` | None | Comma-separated path glob patterns (`*` wildcard) skipped completely (e.g. `/health,/metrics,/static/*`) |
+| `IAST_ENV` | None | Deployment environment tag (e.g. `production`, `staging`, `ci`, stored lowercase) |
+| `IAST_RELEASE` | None | Deployed release version or commit SHA (e.g. `v1.4.2`) |
+| `IAST_POLICY_POLL_SECONDS` | `30` *(`0` in FaaS)* | Live hot-reload policy poll interval against `GET /api/policy` (`0` disables polling; editable in dashboard **Protection** tab) |
 | `IAST_OUTPUT` | `iast-findings.jsonl` *(`/tmp/...` in FaaS)* | JSON lines output path; set `/dev/null` when only using collector |
 | `IAST_SARIF` | None | Optional SARIF 2.1.0 file written on `kova.Shutdown()` |
 | `IAST_MIN_LENGTH` | `3` | Shorter values are ignored unless they carry attack metacharacters |

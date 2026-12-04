@@ -12,7 +12,8 @@ import (
 
 var (
 	cfgMu     sync.RWMutex
-	activeCfg = ConfigFromEnv(nil)
+	baseCfg   = ConfigFromEnv(nil)
+	activeCfg = baseCfg.clone()
 	started   atomic.Bool
 )
 
@@ -24,11 +25,12 @@ func ActiveConfig() Config {
 	return c
 }
 
-// SetConfig replaces the active configuration and reconfigures telemetry senders.
+// SetConfig replaces the baseline & active configuration and reconfigures telemetry senders and policy polling.
 func SetConfig(cfg Config) Config {
 	norm := cfg.Normalize()
 	cfgMu.Lock()
-	activeCfg = norm
+	baseCfg = norm
+	activeCfg = norm.clone()
 	cfgMu.Unlock()
 
 	reqTimeout := defaultTimeout
@@ -38,8 +40,25 @@ func SetConfig(cfg Config) Config {
 			reqTimeout = t
 		}
 	}
-	defaultSender.Configure(norm.Collector, norm.Token, reqTimeout)
+	defaultSender.ConfigureWithMetadata(norm.Collector, norm.Token, reqTimeout, norm.Environment, norm.Release)
+	defaultPolicyPoller.Configure(norm.Collector, norm.Token, ServiceName(), norm.PolicyPollSeconds, func(p *Policy) {
+		ApplyPolicy(p)
+	})
 	return norm
+}
+
+// ApplyPolicy overlays a live policy onto the baseline startup configuration atomically.
+func ApplyPolicy(p *Policy) Config {
+	cfgMu.Lock()
+	next := baseCfg.WithPolicy(p)
+	activeCfg = next
+	cfgMu.Unlock()
+	return next
+}
+
+// SyncPolicy synchronously polls the collector's live policy endpoint once.
+func SyncPolicy(timeout time.Duration) bool {
+	return defaultPolicyPoller.SyncOnce(timeout)
 }
 
 // Start initializes Kova from IAST_* environment variables (idempotent).
@@ -150,7 +169,7 @@ func DefaultEmitOptions() EmitOptions {
 func Emit(rc *RequestContext, ruleName string, cwe int, kind, confidence, message, sink, sinkValue string,
 	source Source, opts EmitOptions) *Finding {
 	cfg := ActiveConfig()
-	if cfg.Disabled[ruleName] {
+	if !cfg.Enabled || cfg.Disabled[ruleName] {
 		return nil
 	}
 	known, ok := Rules[ruleName]
@@ -193,7 +212,7 @@ func Emit(rc *RequestContext, ruleName string, cwe int, kind, confidence, messag
 		framework = rc.GetFramework()
 	}
 
-	blocked := opts.Blockable && cfg.Mode == "block" && kind == "exploit"
+	blocked := cfg.ShouldBlock(ruleName, kind, opts.Blockable)
 	f := &Finding{
 		Rule:       ruleName,
 		CWE:        cweStr,
@@ -219,6 +238,8 @@ func Emit(rc *RequestContext, ruleName string, cwe int, kind, confidence, messag
 		Language:     Language,
 		AgentVersion: AgentVersion,
 		Runtime:      RuntimeVersion(nil),
+		Environment:  cfg.Environment,
+		Release:      cfg.Release,
 	}
 	if blocked && rc != nil {
 		rc.SetNote("blocked", f)
@@ -257,8 +278,9 @@ func Guarded(analyze func(rc *RequestContext) *Finding) (*Finding, error) {
 	return finding, nil
 }
 
-// Reset clears runtime state (reporter, coverage, sender, routes, config) for unit tests.
+// Reset clears runtime state (reporter, coverage, sender, policy poller, routes, config) for unit tests.
 func Reset() {
+	defaultPolicyPoller.Reset()
 	resetReporter()
 	resetCoverage()
 	resetDefaultMuxRoutes()
