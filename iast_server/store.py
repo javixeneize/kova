@@ -48,6 +48,8 @@ KNOWN_RULES = (
     {"id": "regex-injection", "severity": "high", "blockable": True, "category": "regex"},
     {"id": "reflected-xss", "severity": "high", "blockable": True, "category": "response"},
     {"id": "open-redirect", "severity": "medium", "blockable": True, "category": "response"},
+    {"id": "cors-misconfiguration", "severity": "high", "blockable": True, "category": "response"},
+    {"id": "insecure-jwt", "severity": "critical", "blockable": True, "category": "crypto"},
     {"id": "weak-hash", "severity": "medium", "blockable": False, "category": "crypto"},
     {"id": "insecure-cookie", "severity": "medium", "blockable": False, "category": "response"},
 )
@@ -2173,7 +2175,8 @@ _RULE_CATEGORY = {
     "xxe": "xml",
     "ldap-injection": "ldap",
     "open-redirect": "response", "reflected-xss": "response", "insecure-cookie": "response",
-    "weak-hash": "crypto",
+    "cors-misconfiguration": "response",
+    "weak-hash": "crypto", "insecure-jwt": "crypto",
     "regex-injection": "regex",
     "prototype-pollution": "code",  # Node.js: request keys that reach an object merge
 }

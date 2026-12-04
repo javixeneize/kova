@@ -145,7 +145,7 @@ Kova ships with **16+ built-in OWASP rules** validated across all agents against
 - **Injection:** SQL · NoSQL (MongoDB) · LDAP / JNDI · OS command & argument · Code (`eval`/`vm`) · Template (Jinja2, SpEL, EJS/Pug/Handlebars/Nunjucks)
 - **Server-side & files:** Path traversal · SSRF (with redirect & IPv6 bypass checks) · XXE
 - **Data & runtime:** Insecure deserialization (`pickle`, `ObjectInputStream`, unsafe YAML) · ReDoS · Prototype pollution (Node.js)
-- **HTTP responses & crypto:** Reflected XSS (incl. gzip/deflate HTML) · Open redirect · Weak hashing (`md5`/`sha1`) · Insecure cookies
+- **HTTP responses, APIs & crypto:** Reflected XSS (incl. gzip/deflate HTML) · Open redirect · **CORS misconfiguration** (reflected cross-site/`null` + credentials) · **Insecure JWT** (`alg: none`, unsigned, `jwk`/`jku`/`kid`, weak HMAC secrets) · Weak hashing (`md5`/`sha1`) · Insecure cookies
 
 Run your integration tests in CI with `--fail-on` and upload **SARIF 2.1.0** straight to GitHub Code Scanning:
 

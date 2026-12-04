@@ -3,6 +3,7 @@
 const zlib = require('node:zlib');
 const agent = require('../agent');
 const { Source, busy, current, guard } = require('../context');
+const apiSecurity = require('../detection/api_security');
 const urlRule = require('../detection/url');
 const log = require('../log');
 
@@ -218,6 +219,73 @@ function analyzeReflection(ctx, body, location = null, blockable = true) {
   return agent.emit(ctx, XSS_RULE, 'HTML response', snippet, best, { location, blockable });
 }
 
+function analyzeCors(ctx, allowOrigin, allowCredentials, ownHost = '', location = null, blockable = true, reqOrigin = null) {
+  let originSrc = null;
+  let originVal = reqOrigin;
+  if (originVal === null || originVal === undefined) {
+    for (const src of ctx.sources) {
+      if (src.origin === 'header' && src.name.toLowerCase() === 'origin') {
+        originSrc = src;
+        originVal = src.value;
+        break;
+      }
+    }
+  } else {
+    originSrc = new Source('header', 'Origin', originVal);
+  }
+  const verdict = apiSecurity.classifyCors(originVal || '', ownHost, allowOrigin, Boolean(allowCredentials));
+  if (!verdict) return null;
+  const ruleSpec = {
+    rule: 'cors-misconfiguration',
+    cwe: 942,
+    kind: verdict.kind,
+    confidence: 'high',
+    message: verdict.message,
+  };
+  const shown = `Access-Control-Allow-Origin: ${allowOrigin}; Access-Control-Allow-Credentials: true`;
+  const source = originSrc || new Source('header', 'Origin', originVal || '');
+  return agent.emit(ctx, ruleSpec, 'CORS response headers', shown, source, {
+    location,
+    blockable: blockable && verdict.kind === 'exploit',
+    repeat: verdict.kind === 'exploit',
+  });
+}
+
+function analyzeJwt(ctx, status, location = null, blockable = true, explicitToken = null) {
+  if (status < 200 || status >= 400) return null;
+  const candidates = [];
+  if (explicitToken !== null && explicitToken !== undefined) {
+    candidates.push([new Source('header', 'Authorization', explicitToken), explicitToken]);
+  } else {
+    for (const src of ctx.sources) {
+      if ((src.origin === 'header' && src.name.toLowerCase() === 'authorization') || src.origin === 'cookie') {
+        if (src.value && src.value.includes('eyJ') && src.value.split('.').length >= 3) {
+          candidates.push([src, src.value]);
+        }
+      }
+    }
+  }
+  for (const [src, raw] of candidates) {
+    const verdict = apiSecurity.classifyJwt(raw, status);
+    if (!verdict) continue;
+    const ruleSpec = {
+      rule: 'insecure-jwt',
+      cwe: 347,
+      kind: verdict.kind,
+      confidence: 'high',
+      message: verdict.message,
+    };
+    // Redact raw JWT bearer token so credentials/claims never leave the process.
+    const redactedSrc = new Source(src.origin, src.name, `<${verdict.summary}>`);
+    return agent.emit(ctx, ruleSpec, 'JWT authentication', verdict.summary, redactedSrc, {
+      location,
+      blockable: blockable && verdict.kind === 'exploit',
+      repeat: verdict.kind === 'exploit',
+    });
+  }
+  return null;
+}
+
 function inspect({
   status = 200,
   headers = [],
@@ -245,6 +313,16 @@ function inspect({
       const cookieList = cookies !== null ? cookies : parseSetCookies(pairs);
       for (const [name, attrs] of cookieList) {
         findings.push(analyzeCookie(ctx, name, attrs, secure, location));
+      }
+      const acao = getHeader(pairs, 'access-control-allow-origin');
+      if (acao) {
+        const acac = String(getHeader(pairs, 'access-control-allow-credentials') || '').trim().toLowerCase() === 'true';
+        if (acac) {
+          findings.push(analyzeCors(ctx, acao, true, ownHost, location, blockable));
+        }
+      }
+      if (status >= 200 && status < 400) {
+        findings.push(analyzeJwt(ctx, status, location, blockable));
       }
       if (body) {
         const ct = (getHeader(pairs, 'content-type') || '').toLowerCase();
@@ -292,6 +370,8 @@ module.exports = {
   analyzeRedirect,
   analyzeCookie,
   analyzeReflection,
+  analyzeCors,
+  analyzeJwt,
   inspect,
   writeBlockedResponse,
 };

@@ -66,6 +66,10 @@ const SINKS = {
     responses
       .parseSetCookies([['Set-Cookie', v.set_cookie]])
       .map(([name, attrs]) => responses.analyzeCookie(ctx, name, attrs, Boolean(v.https), null)),
+  cors: (ctx, v) => [
+    responses.analyzeCors(ctx, v.allow_origin, Boolean(v.allow_credentials), v.host, null, true, v.origin),
+  ],
+  jwt: (ctx, v) => [responses.analyzeJwt(ctx, Number(v.status), null, true, v.token)],
 };
 
 function runVector(vector) {

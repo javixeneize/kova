@@ -197,4 +197,29 @@ response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());`,
       'Set Secure whenever the site is served over HTTPS; in Spring Boot, server.servlet.session.cookie.* sets all three on the session cookie.',
     ],
   },
+  'cors-misconfiguration': {
+    summary: 'Never echo the request Origin header or allow "null" alongside Access-Control-Allow-Credentials: true. Configure an explicit allowlist of trusted origins.',
+    vulnerable: `response.setHeader("Access-Control-Allow-Origin", request.getHeader("Origin"));
+response.setHeader("Access-Control-Allow-Credentials", "true");`,
+    safe: `CorsConfiguration config = new CorsConfiguration();
+config.setAllowedOrigins(List.of("https://app.example.com"));
+config.setAllowCredentials(true);`,
+    checklist: [
+      'Use setAllowedOrigins(...) with exact origins instead of reflecting Origin or matching arbitrary patterns.',
+      'Never trust "null" or combine "*" with allowCredentials(true).',
+      'Include Vary: Origin whenever Access-Control-Allow-Origin depends on the request.',
+    ],
+  },
+  'insecure-jwt': {
+    summary: 'Always parse JWTs with parseSignedClaims() using a pinned verification key and algorithm; reject unsigned tokens, weak secrets, and attacker-controlled key headers.',
+    vulnerable: `// Vulnerable: parseUnsecuredClaims() or weak hardcoded secret
+Claims claims = Jwts.parser().build().parseUnsecuredClaims(token).getPayload();`,
+    safe: `SecretKey key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(System.getenv("JWT_SECRET_B64")));
+Claims claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();`,
+    checklist: [
+      'Always call parseSignedClaims() / JWTVerifier.verify() with an explicit algorithm and trusted key.',
+      'Generate at least a 256-bit random HMAC key (or asymmetric RS256/ES256 keypair) via a secret manager.',
+      'Reject tokens with jwk/jku/x5u headers and validate kid against a fixed key registry.',
+    ],
+  },
 }

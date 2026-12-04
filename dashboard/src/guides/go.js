@@ -213,4 +213,32 @@ hello.Execute(w, r.URL.Query().Get("name"))`,
       'Set Secure whenever the site is served over HTTPS.',
     ],
   },
+  'cors-misconfiguration': {
+    summary: 'Never echo r.Header.Get("Origin") or allow "null" when Access-Control-Allow-Credentials is true. Check origins against an exact allowlist.',
+    vulnerable: `w.Header().Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
+w.Header().Set("Access-Control-Allow-Credentials", "true")`,
+    safe: `allowed := map[string]bool{"https://app.example.com": true}
+if origin := r.Header.Get("Origin"); allowed[origin] {
+\tw.Header().Set("Access-Control-Allow-Origin", origin)
+\tw.Header().Set("Access-Control-Allow-Credentials", "true")
+\tw.Header().Add("Vary", "Origin")
+}`,
+    checklist: [
+      'Match r.Header.Get("Origin") against an exact map of trusted origins (avoid strings.HasPrefix checks).',
+      'Never reflect "null" or pair "*" with Access-Control-Allow-Credentials: true.',
+      'Set Vary: Origin whenever Access-Control-Allow-Origin is dynamic.',
+    ],
+  },
+  'insecure-jwt': {
+    summary: 'Always enforce the expected signing method inside jwt.Parse (WithValidMethods) and sign with a high-entropy key; never use ParseUnverified for auth.',
+    vulnerable: `token, _, _ := jwt.NewParser().ParseUnverified(raw, claims) // no signature check!`,
+    safe: `token, err := jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (any, error) {
+\treturn []byte(os.Getenv("JWT_SECRET")), nil
+}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))`,
+    checklist: [
+      'Pass jwt.WithValidMethods(...) so alg: "none" and algorithm-confusion tokens are always rejected.',
+      'Use a cryptographically random 32+ byte secret or asymmetric RS256/ES256 public key.',
+      'Never fetch keys from untrusted jwk/jku/x5u headers or use raw kid values as file paths or SQL fragments.',
+    ],
+  },
 }

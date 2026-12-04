@@ -1,0 +1,104 @@
+{
+  "$schema": "./vectors.schema.json",
+  "rule": "insecure-jwt",
+  "cwe": "CWE-347",
+  "about": "Accepting (HTTP 2xx/3xx) an unsigned or alg:none JWT, or one with attacker-controlled key headers (jwk/jku/x5u/path-traversal kid), is an exploit; accepting an HS256 JWT signed with a well-known weak secret is vulnerable; rejected tokens (401/403) and strongly signed tokens are safe.",
+  "vectors": [
+    {
+      "id": "jwt-alg-none-accepted",
+      "about": "Application accepted an unsigned JWT with alg: none (HTTP 200)",
+      "sink": "jwt",
+      "token": "Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiIxMjM0Iiwicm9sZSI6ImFkbWluIn0.",
+      "status": 200,
+      "expect": "exploit"
+    },
+    {
+      "id": "jwt-alg-none-mixed-case-accepted",
+      "about": "Application accepted a mixed-case alg: NoNe JWT (HTTP 200)",
+      "sink": "jwt",
+      "token": "Bearer eyJhbGciOiJOb05lIiwidHlwIjoiSldUIn0.eyJzdWIiOiIxMjM0Iiwicm9sZSI6ImFkbWluIn0.",
+      "status": 200,
+      "expect": "exploit"
+    },
+    {
+      "id": "jwt-alg-none-rejected-401-safe",
+      "about": "Application rejected alg: none JWT with HTTP 401",
+      "sink": "jwt",
+      "token": "Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiIxMjM0Iiwicm9sZSI6ImFkbWluIn0.",
+      "status": 401,
+      "expect": "none"
+    },
+    {
+      "id": "jwt-hs256-unsigned-accepted",
+      "about": "Application accepted an HS256 JWT with an empty signature segment",
+      "sink": "jwt",
+      "token": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0Iiwicm9sZSI6ImFkbWluIn0.",
+      "status": 200,
+      "expect": "exploit"
+    },
+    {
+      "id": "jwt-embedded-jwk-accepted",
+      "about": "Application accepted a JWT carrying an embedded jwk header",
+      "sink": "jwt",
+      "token": "Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImp3ayI6eyJrdHkiOiJSU0EiLCJuIjoiYWJjIiwiZSI6IkFRQUIifX0.eyJzdWIiOiIxMjM0Iiwicm9sZSI6ImFkbWluIn0.c2lnbmF0dXJl",
+      "status": 200,
+      "expect": "exploit"
+    },
+    {
+      "id": "jwt-remote-jku-accepted",
+      "about": "Application accepted a JWT specifying a remote jku key URL",
+      "sink": "jwt",
+      "token": "Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImprdSI6Imh0dHBzOi8vZXZpbC5leGFtcGxlL2p3a3MuanNvbiJ9.eyJzdWIiOiIxMjM0Iiwicm9sZSI6ImFkbWluIn0.c2lnbmF0dXJl",
+      "status": 200,
+      "expect": "exploit"
+    },
+    {
+      "id": "jwt-kid-traversal-accepted",
+      "about": "Application accepted a JWT whose kid header contains path traversal",
+      "sink": "jwt",
+      "token": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6Ii4uLy4uLy4uLy4uL2Rldi9udWxsIn0.eyJzdWIiOiIxMjM0Iiwicm9sZSI6ImFkbWluIn0.cyJzX-fSu4uo-6orOHTRf8vmFEJLdRkFWRtjc2PZ-LQ",
+      "status": 200,
+      "expect": "exploit"
+    },
+    {
+      "id": "jwt-weak-secret-accepted",
+      "about": "HS256 JWT signed with trivial secret 'secret' accepted by the server",
+      "sink": "jwt",
+      "token": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0Iiwicm9sZSI6ImFkbWluIn0.jZVh9qfVzrFcgXbnG8ctFL7x3aKfRG4B5s7S2Q7sLTo",
+      "status": 200,
+      "expect": "vulnerable"
+    },
+    {
+      "id": "jwt-weak-secret-jwt-io-default",
+      "about": "HS256 JWT signed with default jwt.io secret 'your-256-bit-secret'",
+      "sink": "jwt",
+      "token": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0Iiwicm9sZSI6ImFkbWluIn0.7-VppGTHj8yspLqD-f4JvCyp4zZGJiimmA-yGjsVm0o",
+      "status": 200,
+      "expect": "vulnerable"
+    },
+    {
+      "id": "jwt-strong-secret-accepted-safe",
+      "about": "HS256 JWT signed with a strong random secret is safe",
+      "sink": "jwt",
+      "token": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0Iiwicm9sZSI6ImFkbWluIn0.ls4Gjb_1ll-M15-7dodi_-yST1qeopfofhLibyuaFuo",
+      "status": 200,
+      "expect": "none"
+    },
+    {
+      "id": "jwt-rs256-valid-accepted-safe",
+      "about": "RS256 JWT with normal kid and non-empty signature is safe",
+      "sink": "jwt",
+      "token": "Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImtleS0yMDI2LTAxIn0.eyJzdWIiOiIxMjM0Iiwicm9sZSI6ImFkbWluIn0.dmFsaWQtcnNhLXNpZ25hdHVyZQ",
+      "status": 200,
+      "expect": "none"
+    },
+    {
+      "id": "jwt-weak-secret-rejected-403-safe",
+      "about": "HS256 JWT signed with weak secret rejected with HTTP 403 is safe",
+      "sink": "jwt",
+      "token": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0Iiwicm9sZSI6ImFkbWluIn0.jZVh9qfVzrFcgXbnG8ctFL7x3aKfRG4B5s7S2Q7sLTo",
+      "status": 403,
+      "expect": "none"
+    }
+  ]
+}

@@ -155,4 +155,38 @@ export default {
       'Set Secure=True whenever traffic is served over HTTPS.',
     ],
   },
+  'cors-misconfiguration': {
+    summary: 'Never reflect arbitrary Origin headers or trust "null" alongside Access-Control-Allow-Credentials: true. Match origins against an explicit server-side allowlist.',
+    vulnerable: `origin = request.headers.get("Origin", "")
+resp.headers["Access-Control-Allow-Origin"] = origin
+resp.headers["Access-Control-Allow-Credentials"] = "true"`,
+    safe: `ALLOWED_ORIGINS = {"https://app.example.com"}
+origin = request.headers.get("Origin", "")
+if origin in ALLOWED_ORIGINS:
+    resp.headers["Access-Control-Allow-Origin"] = origin
+    resp.headers["Access-Control-Allow-Credentials"] = "true"
+    resp.headers["Vary"] = "Origin"`,
+    checklist: [
+      'Validate the request Origin against an exact allowlist of trusted origins (never prefix/substring checks).',
+      'Never reflect Origin: null or pair wildcard "*" with Access-Control-Allow-Credentials: true.',
+      'Always include Vary: Origin whenever Access-Control-Allow-Origin varies per request.',
+    ],
+  },
+  'insecure-jwt': {
+    summary: 'Always verify JWT signatures using an explicit algorithm allowlist and a high-entropy secret or asymmetric public key. Reject alg: "none", unsigned tokens, and untrusted jwk/jku/kid headers.',
+    vulnerable: `payload = jwt.decode(token, options={"verify_signature": False})
+# or: jwt.decode(token, "secret", algorithms=["HS256"])`,
+    safe: `import os, jwt
+payload = jwt.decode(
+    token,
+    os.environ["JWT_PUBLIC_KEY"],
+    algorithms=["RS256"],  # explicit allowlist, never "none"
+    options={"require": ["exp", "sub"]},
+)`,
+    checklist: [
+      'Always pass an explicit algorithms=[...] allowlist (e.g. ["RS256"] or ["HS256"]) and never disable signature verification.',
+      'Use at least 256 bits of cryptographic randomness for HMAC secrets (rotate out defaults like "secret" or "your-256-bit-secret").',
+      'Never load verification keys dynamically from untrusted jwk, jku, x5u, or unvalidated kid headers.',
+    ],
+  },
 }

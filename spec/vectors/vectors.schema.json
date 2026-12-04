@@ -23,7 +23,7 @@
         "about": { "type": "string" },
         "sink": {
           "enum": ["sql", "shell", "argv", "path", "fetch", "code", "template", "regex", "mongo", "ldap-filter", "ldap-dn",
-                   "xml", "deserialize", "hash", "redirect", "html", "cookie"],
+                   "xml", "deserialize", "hash", "redirect", "html", "cookie", "cors", "jwt"],
           "description": "The kind of dangerous call; the fields it needs are listed below."
         },
         "input": {
@@ -59,7 +59,12 @@
         "host": { "type": "string", "description": "redirect: the app's own host." },
         "body": { "type": "string", "description": "html: the HTML response's body." },
         "set_cookie": { "type": "string", "description": "cookie: the Set-Cookie header." },
-        "https": { "type": "boolean", "description": "cookie: whether the response goes over HTTPS (default false)." }
+        "https": { "type": "boolean", "description": "cookie: whether the response goes over HTTPS (default false)." },
+        "origin": { "type": "string", "description": "cors: the request's Origin header." },
+        "allow_origin": { "type": "string", "description": "cors: the response's Access-Control-Allow-Origin header." },
+        "allow_credentials": { "type": "boolean", "description": "cors: whether Access-Control-Allow-Credentials is true." },
+        "token": { "type": "string", "description": "jwt: the JWT (or Authorization: Bearer <jwt>) presented by the request." },
+        "status": { "type": "integer", "description": "jwt: the HTTP status code the application returned (2xx/3xx = accepted, 401/403 = rejected)." }
       },
       "allOf": [
         { "if": { "properties": { "sink": { "const": "sql" } } }, "then": { "required": ["statement", "input"] } },
@@ -80,7 +85,9 @@
         { "if": { "properties": { "sink": { "const": "hash" } } }, "then": { "required": ["algorithm", "data", "input"] } },
         { "if": { "properties": { "sink": { "const": "redirect" } } }, "then": { "required": ["location", "host", "input"] } },
         { "if": { "properties": { "sink": { "const": "html" } } }, "then": { "required": ["body", "input"] } },
-        { "if": { "properties": { "sink": { "const": "cookie" } } }, "then": { "required": ["set_cookie"] } }
+        { "if": { "properties": { "sink": { "const": "cookie" } } }, "then": { "required": ["set_cookie"] } },
+        { "if": { "properties": { "sink": { "const": "cors" } } }, "then": { "required": ["origin", "host", "allow_origin", "allow_credentials"] } },
+        { "if": { "properties": { "sink": { "const": "jwt" } } }, "then": { "required": ["token", "status"] } }
       ]
     }
   }

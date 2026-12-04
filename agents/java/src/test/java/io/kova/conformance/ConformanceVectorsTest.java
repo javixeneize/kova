@@ -167,6 +167,18 @@ class ConformanceVectorsTest {
                     }
                     break;
                 }
+                case "cors": {
+                    boolean creds = Boolean.TRUE.equals(vector.get("allow_credentials"));
+                    addIfNotNull(findings, ResponseInspector.analyzeCors(ctx,
+                            str(vector.get("allow_origin")), creds, str(vector.get("host")),
+                            null, true, str(vector.get("origin"))));
+                    break;
+                }
+                case "jwt": {
+                    int status = vector.get("status") instanceof Number ? ((Number) vector.get("status")).intValue() : 200;
+                    addIfNotNull(findings, ResponseInspector.analyzeJwt(ctx, status, null, true, str(vector.get("token"))));
+                    break;
+                }
                 default:
                     fail("Unsupported sink in conformance vector: " + sink);
             }
