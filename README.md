@@ -135,7 +135,7 @@ export IAST_MODE="report"                       # "report" (IAST) or "block" (IA
   </tr>
 </table>
 
-Views, filters, exports (CSV/JSON/SARIF), security hardening, and REST/SSE API: **[docs/dashboard.md](docs/dashboard.md)**.
+Views, live hot-reload policies, **real-time webhooks** (Slack, Discord, Microsoft Teams, HMAC-SHA256 generic), exports (CSV/JSON/SARIF), security hardening, and REST/SSE API: **[docs/dashboard.md](docs/dashboard.md)**.
 
 <a id="what-it-catches"></a>
 ## 🛡️ Rules & CI

@@ -9,6 +9,7 @@ Flask: the dashboard is pre-built inside `iast_server/static/`, so Node is not n
 [Security & reverse proxy](#security) ·
 [The data](#the-data) ·
 [The dashboard](#the-dashboard) ·
+[Real-time webhooks](#webhooks) ·
 [The API](#the-api) ·
 [Working on the dashboard](#working-on-the-dashboard)
 
@@ -51,6 +52,13 @@ docker compose --profile demo up
 | `--db` | `IAST_SERVER_DB`, else `iast.db` | SQLite database path (created automatically if missing) |
 | `--token` | `IAST_SERVER_TOKEN` | Require `Authorization: Bearer <token>` on agent ingestion endpoints |
 | `--allowed-host` | `IAST_SERVER_ALLOWED_HOSTS` *(comma-separated)* | Extra allowed `Host` header values for container/shared deployments (repeatable) |
+| `--public-url` | `IAST_SERVER_PUBLIC_URL` | External dashboard URL (e.g. `https://kova.example.internal`) used to generate clickable deep-links inside webhook alerts |
+| `--webhook-url` | `IAST_SERVER_WEBHOOK_URL` | Optional webhook URL seeded/synced on startup (auto-detects Slack, Discord, Teams, or generic) |
+| `--webhook-type` | `IAST_SERVER_WEBHOOK_TYPE`, else `auto` | Override seeded webhook format: `auto`, `slack`, `discord`, `teams`, or `generic` |
+| `--webhook-secret` | `IAST_SERVER_WEBHOOK_SECRET` | HMAC-SHA256 signing secret for the seeded webhook |
+| `--webhook-min-severity` | `IAST_SERVER_WEBHOOK_MIN_SEVERITY`, else `high` | Minimum severity for the seeded webhook (`critical`, `high`, `medium`, `low`) |
+| `--webhook-events` | `IAST_SERVER_WEBHOOK_EVENTS`, else `finding.new,attack.exploited` | Comma-separated triggers for the seeded webhook (`finding.new`, `attack.exploited`, `attack.blocked`) |
+| `--allow-private-webhooks` | `IAST_SERVER_ALLOW_PRIVATE_WEBHOOKS=1` | Opt in to sending webhooks to loopback or private-network URLs (disabled by default for SSRF protection) |
 
 Agents point at it with `--collector http://<host>:<port>` (and `--token` when configured). See
 [agent.md](agent.md).
@@ -175,6 +183,11 @@ connected Python, Node.js, Java, and Go agent (default poll interval: 30 s) **wi
 - **Reset to defaults**: clear a service or global policy override to revert agents back to their
   startup `IAST_*` environment variables.
 
+**Alerts.** Manage real-time webhook destinations (**Slack**, **Discord**, **Microsoft Teams**, and
+**Generic JSON** signed with **HMAC-SHA256**) from the UI, filter by event type, minimum severity,
+application, and environment, configure anti-spam cooldowns, send live test pings, and inspect the
+recent delivery history.
+
 **Live.** Real-time SSE feed starting from *"From now"* (or switchable to `15m`, `1h`, `24h`, `7d`
 history), with pause/resume buffering, kind filters (*All*, *Exploits*, *Blocked*, *Vulnerable*), and
 search by rule label, path, service, or parameter.
@@ -208,6 +221,32 @@ formula-injection safe), or **Raw JSON** (`.json`):
   (`view=vulnerabilities`) respecting the active table filters on the Vulnerabilities tab.
 - On **Attacks** / **Live**: exports attacks (`kind=exploit&exclude_fp=1`), excluding false positives.
 
+<a id="webhooks"></a>
+## 🔔 Real-time webhooks
+
+`kova-server` can push alerts in real time as findings and attacks arrive — configured either from
+the dashboard's **Alerts** tab or via environment variables/CLI flags (`IAST_SERVER_WEBHOOK_URL`):
+
+- **Supported providers:**
+  - **Slack** (`slack`): rich Block Kit attachments with severity color bars and escaped mrkdwn (attacker payloads cannot trigger `<!channel>` or spoof links).
+  - **Discord** (`discord`): rich Embeds with `allowed_mentions: {"parse": []}` (blocks `@everyone`/`@here` pings).
+  - **Microsoft Teams** (`teams`): Adaptive Card v1.4 payloads compatible with both Teams Workflows (Power Automate) and legacy Incoming Webhooks.
+  - **Generic JSON** (`generic`): structured payload matching [`spec/protocol/webhook.schema.json`](../spec/protocol/webhook.schema.json), optionally signed with **HMAC-SHA256**.
+- **Events & anti-spam:** subscribe to `finding.new` (new vulnerabilities or reopened `fixed` findings), `attack.exploited` (unblocked exploits), and/or `attack.blocked` (RASP HTTP 403 blocks), filtered by `min_severity` (default `high`), `services`, and `environments` (`IAST_ENV`). A per-`(webhook, finding, event)` cooldown (default `300` s) suppresses burst duplicates during scans.
+- **Security & reliability:** deliveries run asynchronously on a bounded background queue (never blocking agent ingestion), retry once on transient `5xx`/network failures, **never follow HTTP redirects**, redact stored secrets and URL tokens in API responses, and **block loopback, private, link-local, and cloud-metadata IP addresses by default** (pass `--allow-private-webhooks` or `IAST_SERVER_ALLOW_PRIVATE_WEBHOOKS=1` for internal self-hosted receivers).
+
+### Verifying HMAC-SHA256 signatures
+
+When a signing secret is configured, Kova adds `X-Kova-Event`, `X-Kova-Delivery`, `X-Kova-Timestamp`, and `X-Kova-Signature-256: sha256=<hex>` (computed over the exact raw UTF-8 request body):
+
+```python
+import hashlib, hmac
+
+def verify_kova_signature(secret: str, raw_body: bytes, header: str) -> bool:
+    expected = "sha256=" + hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, (header or "").strip())
+```
+
 <a id="the-api"></a>
 ## 🔗 The API
 
@@ -227,6 +266,13 @@ The three agent routes are a protocol of their own, for agents in any language: 
 | `GET /api/policy/<service>` | Fetch raw override, global default, and resolved effective policy for one app (`*` for global) |
 | `PUT /api/policy/<service>` | Create or update a live runtime policy (`enabled`, `mode`, `block_rules`, `unblock_rules`, `disabled_rules`, `exclude_paths`) |
 | `DELETE /api/policy/<service>` | Delete a stored policy override (reverts agents to global/local env defaults) |
+| `GET /api/webhooks` | List configured webhooks (secrets redacted as `has_secret`, tokenized URLs masked as `url_masked`) |
+| `POST /api/webhooks` | Create a real-time webhook (`name`, `kind`, `url`, `secret`, `events`, `min_severity`, `services`, `environments`, `cooldown_seconds`) |
+| `GET /api/webhooks/<id>` | Get webhook details along with its 20 most recent delivery records |
+| `PUT /api/webhooks/<id>` | Update a webhook (omit `url` or `secret` to keep existing values; pass `secret: ""` to clear) |
+| `DELETE /api/webhooks/<id>` | Delete a webhook and its delivery log |
+| `POST /api/webhooks/<id>/test` | Send a live synchronous test alert and return delivery status & latency |
+| `GET /api/webhooks/<id>/deliveries` | List recent delivery attempts for one webhook (`limit`, default `20`, max `100`) |
 | `GET /api/summary` | Global or single-app (`service=`, optional `environment=`) counts, severities, rules, environments, and top open paths |
 | `GET /api/findings` | List findings; supports `view=vulnerabilities` (twin folding), `service`, `services` (comma list), `environment`, `severity`, `rule`, `kind`, `status`, `path` (exact or route template), `sink`, `exclude_fp=1`, `q`, `sort`, `order`, `limit` |
 | `GET /api/findings/<id>` | Full finding detail with `notes`, recent `events`, and `related` findings |

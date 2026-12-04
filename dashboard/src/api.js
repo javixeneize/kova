@@ -77,6 +77,30 @@ export function deletePolicy(service) {
   return request(`/api/policy/${encodeURIComponent(target)}`, { method: 'DELETE' })
 }
 
+export function getWebhooks() {
+  return request('/api/webhooks')
+}
+
+export function createWebhook(payload) {
+  return request('/api/webhooks', { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function updateWebhook(id, payload) {
+  return request(`/api/webhooks/${id}`, { method: 'PUT', body: JSON.stringify(payload) })
+}
+
+export function deleteWebhook(id) {
+  return request(`/api/webhooks/${id}`, { method: 'DELETE' })
+}
+
+export function testWebhook(id) {
+  return request(`/api/webhooks/${id}/test`, { method: 'POST', body: JSON.stringify({}) })
+}
+
+export function getWebhookDeliveries(id, limit = 20) {
+  return request(`/api/webhooks/${id}/deliveries?limit=${limit}`)
+}
+
 export function exportUrl(format, filters) {
   const params = new URLSearchParams({ format })
   for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value)

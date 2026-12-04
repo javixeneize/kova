@@ -2,8 +2,8 @@
 // filters, the chart window and the finding open in the drawer. Without an app, the same tabs show
 // every app at once, and no tab at all is the applications home.
 
-export const APP_VIEWS = ['overview', 'findings', 'attacks', 'stream', 'endpoints', 'map', 'policy']
-export const GLOBAL_VIEWS = ['findings', 'attacks', 'stream', 'policy']
+export const APP_VIEWS = ['overview', 'findings', 'attacks', 'stream', 'endpoints', 'map', 'policy', 'alerts']
+export const GLOBAL_VIEWS = ['findings', 'attacks', 'stream', 'policy', 'alerts']
 const WINDOWS = ['auto', '1h', '24h', '7d', '30d']
 export const DEFAULT_WINDOW = '30d' // the charts show a month unless the URL asks for another window
 

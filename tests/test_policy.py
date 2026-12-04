@@ -275,7 +275,7 @@ class PolicyAndMetadataTests(unittest.TestCase):
         migrated_client = create_app(v9_path, token="pol-secret").test_client()
         check = sqlite3.connect(v9_path)
         self.addCleanup(check.close)
-        self.assertEqual(check.execute("PRAGMA user_version").fetchone()[0], 10)
+        self.assertGreaterEqual(check.execute("PRAGMA user_version").fetchone()[0], 10)
         f_cols = {c[1] for c in check.execute("PRAGMA table_info(findings)")}
         r_cols = {c[1] for c in check.execute("PRAGMA table_info(routes)")}
         self.assertTrue({"environment", "release"}.issubset(f_cols))

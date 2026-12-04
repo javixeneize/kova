@@ -16,7 +16,17 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Dict, Iterator, List, Optional, Sequence
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
+
+from .webhooks import (
+    DEFAULT_WEBHOOK_EVENTS,
+    WEBHOOK_EVENTS,
+    WEBHOOK_KINDS,
+    WebhookValidationError,
+    detect_webhook_kind,
+    mask_webhook_url,
+    validate_webhook_url,
+)
 
 SEVERITIES = ("critical", "high", "medium", "low")
 KINDS = ("exploit", "vulnerable")
@@ -67,7 +77,8 @@ _TRIAGED = ("false_positive", "accepted")  # decisions that carry over to the sa
 #   8 -> a finding counts its blocked attempts (blocked_count), not only whether the latest one was
 #   9 -> findings and routes say which language the reporting agent is for (language)
 #  10 -> deployment environment/release tags on findings and routes, plus live runtime policies
-_VERSION = 10
+#  11 -> real-time webhooks and delivery history
+_VERSION = 11
 _SEVERITY_ORDER = "CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END"
 _STATUS_ORDER = "CASE status WHEN 'open' THEN 0 WHEN 'fixed' THEN 1 WHEN 'accepted' THEN 2 ELSE 3 END"
 _FILTERS = ("service", "severity", "rule", "kind", "status", "environment")  # columns that can be filtered on
@@ -193,6 +204,38 @@ CREATE TABLE IF NOT EXISTS policies (
     version INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS webhooks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'generic',
+    url TEXT NOT NULL,
+    secret TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    events TEXT NOT NULL,
+    min_severity TEXT NOT NULL DEFAULT 'high',
+    services TEXT NOT NULL DEFAULT '[]',
+    environments TEXT NOT NULL DEFAULT '[]',
+    cooldown_seconds INTEGER NOT NULL DEFAULT 300,
+    env_key TEXT UNIQUE,
+    last_status INTEGER,
+    last_error TEXT,
+    last_sent_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    webhook_id INTEGER NOT NULL,
+    event TEXT NOT NULL,
+    finding_id INTEGER,
+    service TEXT,
+    status_code INTEGER,
+    ok INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    sent_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS webhook_deliveries_by_hook ON webhook_deliveries (webhook_id, id DESC);
 """
 
 
@@ -272,22 +315,38 @@ class Store:
             finally:
                 conn.close()
 
-    def _ingest_row(self, conn: sqlite3.Connection, row: dict, now: str, at: float) -> str:
-        existing = conn.execute("SELECT id FROM findings WHERE fingerprint = ?", (row["fingerprint"],)).fetchone()
+    def _ingest_row(self, conn: sqlite3.Connection, row: dict, now: str, at: float,
+                    collected: Optional[List[dict]] = None) -> str:
+        existing = conn.execute(
+            "SELECT id, status, occurrences, blocked_count, environment, release FROM findings WHERE fingerprint = ?",
+            (row["fingerprint"],),
+        ).fetchone()
         if existing is None:
             existing = _adopt_legacy(conn, row)
         twin = _twin_of(conn, row)  # the same code and input, reported the other way
+        reopened = False
         if existing is None:
             # A decision taken on the code holds for its new report too.
-            if twin is not None and twin["status"] in _TRIAGED:
-                row = {**row, "status": twin["status"]}
+            new_status = twin["status"] if (twin is not None and twin["status"] in _TRIAGED) else "open"
+            if new_status != "open":
+                row = {**row, "status": new_status}
             row = {**row, "blocked_count": row["blocked"]}
             columns = ", ".join(row) + ", first_seen, last_seen"
             marks = ", ".join("?" for _ in row) + ", ?, ?"
             cursor = conn.execute(f"INSERT INTO findings ({columns}) VALUES ({marks})", (*row.values(), now, now))
             finding_id, outcome = cursor.lastrowid, "new"
+            occurrences = 1
+            blocked_count = row["blocked"]
+            eff_env = row["environment"]
+            eff_rel = row["release"]
         else:
             # Seen again: keep the latest example, line and blocked state, and reopen if marked fixed.
+            reopened = existing["status"] == "fixed"
+            new_status = "open" if reopened else existing["status"]
+            occurrences = int(existing["occurrences"] or 0) + 1
+            blocked_count = int(existing["blocked_count"] or 0) + row["blocked"]
+            eff_env = row["environment"] or existing["environment"]
+            eff_rel = row["release"] or existing["release"]
             conn.execute(
                 """UPDATE findings SET occurrences = occurrences + 1, last_seen = ?, sink_value = ?,
                        source_value = ?, method = ?, path = ?, line = ?, stack = ?, scheme = 2,
@@ -309,6 +368,39 @@ class Store:
             "INSERT INTO events (finding_id, service, at, kind, severity, blocked) VALUES (?, ?, ?, ?, ?, ?)",
             (finding_id, row["service"], at, row["kind"], row["severity"], row["blocked"]),
         )
+        if collected is not None:
+            collected.append({
+                "finding_id": finding_id,
+                "outcome": outcome,
+                "reopened": reopened,
+                "status": new_status,
+                "fingerprint": row["fingerprint"],
+                "service": row["service"],
+                "rule": row["rule"],
+                "cwe": row["cwe"],
+                "kind": row["kind"],
+                "severity": row["severity"],
+                "confidence": row["confidence"],
+                "message": row["message"],
+                "sink": row["sink"],
+                "sink_value": row["sink_value"],
+                "source_origin": row["source_origin"],
+                "source_name": row["source_name"],
+                "source_value": row["source_value"],
+                "method": row["method"],
+                "path": row["path"],
+                "framework": row["framework"],
+                "language": row["language"],
+                "environment": eff_env,
+                "release": eff_rel,
+                "file": row["file"],
+                "line": row["line"],
+                "function": row["function"],
+                "blocked": bool(row["blocked"]),
+                "blocked_count": blocked_count,
+                "occurrences": occurrences,
+                "at": now,
+            })
         return outcome
 
     def _maybe_prune(self, conn: sqlite3.Connection, now_ts: float) -> None:
@@ -326,7 +418,7 @@ class Store:
             self._maybe_prune(conn, now_ts)
             return outcome
 
-    def ingest_many(self, findings: Sequence[dict]) -> dict:
+    def ingest_many(self, findings: Sequence[dict], collected: Optional[List[dict]] = None) -> dict:
         """Store a batch of findings in a single atomic transaction."""
         result = {"new": 0, "updated": 0, "rejected": 0}
         rows: List[dict] = []
@@ -341,7 +433,7 @@ class Store:
         now_ts = time.time()
         with self._write_tx() as conn:
             for row in rows:
-                result[self._ingest_row(conn, row, now, now_ts)] += 1
+                result[self._ingest_row(conn, row, now, now_ts, collected=collected)] += 1
             self._maybe_prune(conn, now_ts)
         return result
 
@@ -1102,6 +1194,195 @@ class Store:
         detail["deleted"] = deleted
         return detail
 
+    def list_webhooks(self, include_secrets: bool = False) -> List[dict]:
+        """Return all configured webhooks. Secrets and raw URL tokens are redacted by default."""
+        with self._db() as conn:
+            rows = conn.execute("SELECT * FROM webhooks ORDER BY id ASC").fetchall()
+        return [_webhook_dict(r, include_secrets=include_secrets) for r in rows]
+
+    def get_webhook(self, webhook_id: int, include_secrets: bool = False,
+                    include_deliveries: bool = False) -> Optional[dict]:
+        with self._db() as conn:
+            row = conn.execute("SELECT * FROM webhooks WHERE id = ?", (int(webhook_id),)).fetchone()
+            if row is None:
+                return None
+            item = _webhook_dict(row, include_secrets=include_secrets)
+            if include_deliveries:
+                deliveries = conn.execute(
+                    "SELECT * FROM webhook_deliveries WHERE webhook_id = ? ORDER BY id DESC LIMIT 20",
+                    (int(webhook_id),),
+                ).fetchall()
+                item["deliveries"] = [_delivery_dict(d) for d in deliveries]
+            return item
+
+    def create_webhook(self, data: dict, allow_private: bool = False, env_key: Optional[str] = None) -> dict:
+        clean = _validate_webhook(data, existing=None, allow_private=allow_private)
+        now = _now()
+        with self._write_tx() as conn:
+            cursor = conn.execute(
+                """INSERT INTO webhooks (name, kind, url, secret, enabled, events, min_severity,
+                                         services, environments, cooldown_seconds, env_key,
+                                         created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    clean["name"],
+                    clean["kind"],
+                    clean["url"],
+                    clean["secret"],
+                    1 if clean["enabled"] else 0,
+                    json.dumps(clean["events"]),
+                    clean["min_severity"],
+                    json.dumps(clean["services"]),
+                    json.dumps(clean["environments"]),
+                    clean["cooldown_seconds"],
+                    env_key,
+                    now,
+                    now,
+                ),
+            )
+            hook_id = cursor.lastrowid
+        created = self.get_webhook(hook_id)
+        assert created is not None
+        return created
+
+    def update_webhook(self, webhook_id: int, data: dict, allow_private: bool = False) -> Optional[dict]:
+        with self._write_tx() as conn:
+            existing = conn.execute("SELECT * FROM webhooks WHERE id = ?", (int(webhook_id),)).fetchone()
+            if existing is None:
+                return None
+            clean = _validate_webhook(data, existing=existing, allow_private=allow_private)
+            now = _now()
+            conn.execute(
+                """UPDATE webhooks
+                   SET name = ?, kind = ?, url = ?, secret = ?, enabled = ?, events = ?,
+                       min_severity = ?, services = ?, environments = ?, cooldown_seconds = ?,
+                       updated_at = ?
+                   WHERE id = ?""",
+                (
+                    clean["name"],
+                    clean["kind"],
+                    clean["url"],
+                    clean["secret"],
+                    1 if clean["enabled"] else 0,
+                    json.dumps(clean["events"]),
+                    clean["min_severity"],
+                    json.dumps(clean["services"]),
+                    json.dumps(clean["environments"]),
+                    clean["cooldown_seconds"],
+                    now,
+                    int(webhook_id),
+                ),
+            )
+        return self.get_webhook(int(webhook_id))
+
+    def upsert_env_webhook(self, env_key: str, data: dict, allow_private: bool = False) -> dict:
+        """Idempotently seed or update a webhook configured via CLI/environment variables."""
+        now = _now()
+        with self._write_tx() as conn:
+            existing = conn.execute("SELECT * FROM webhooks WHERE env_key = ?", (env_key,)).fetchone()
+            clean = _validate_webhook(data, existing=existing, allow_private=allow_private)
+            if existing is None:
+                cursor = conn.execute(
+                    """INSERT INTO webhooks (name, kind, url, secret, enabled, events, min_severity,
+                                             services, environments, cooldown_seconds, env_key,
+                                             created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        clean["name"],
+                        clean["kind"],
+                        clean["url"],
+                        clean["secret"],
+                        1 if clean["enabled"] else 0,
+                        json.dumps(clean["events"]),
+                        clean["min_severity"],
+                        json.dumps(clean["services"]),
+                        json.dumps(clean["environments"]),
+                        clean["cooldown_seconds"],
+                        env_key,
+                        now,
+                        now,
+                    ),
+                )
+                hook_id = cursor.lastrowid
+            else:
+                hook_id = existing["id"]
+                conn.execute(
+                    """UPDATE webhooks
+                       SET name = ?, kind = ?, url = ?, secret = ?, enabled = ?, events = ?,
+                           min_severity = ?, services = ?, environments = ?, cooldown_seconds = ?,
+                           updated_at = ?
+                       WHERE id = ?""",
+                    (
+                        clean["name"],
+                        clean["kind"],
+                        clean["url"],
+                        clean["secret"],
+                        1 if clean["enabled"] else 0,
+                        json.dumps(clean["events"]),
+                        clean["min_severity"],
+                        json.dumps(clean["services"]),
+                        json.dumps(clean["environments"]),
+                        clean["cooldown_seconds"],
+                        now,
+                        hook_id,
+                    ),
+                )
+        hook = self.get_webhook(hook_id)
+        assert hook is not None
+        return hook
+
+    def delete_webhook(self, webhook_id: int) -> bool:
+        with self._write_tx() as conn:
+            conn.execute("DELETE FROM webhook_deliveries WHERE webhook_id = ?", (int(webhook_id),))
+            return conn.execute("DELETE FROM webhooks WHERE id = ?", (int(webhook_id),)).rowcount > 0
+
+    def record_webhook_delivery(self, webhook_id: int, event: str, finding_id: Optional[int],
+                                service: Optional[str], status_code: Optional[int], ok: bool,
+                                error: Optional[str], duration_ms: int) -> dict:
+        now = _now()
+        clean_error = _text(error, 240) if error else None
+        with self._write_tx() as conn:
+            cursor = conn.execute(
+                """INSERT INTO webhook_deliveries (webhook_id, event, finding_id, service,
+                                                   status_code, ok, error, duration_ms, sent_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    int(webhook_id),
+                    _text(event, 40) or "event",
+                    int(finding_id) if finding_id is not None else None,
+                    _text(service, 120),
+                    int(status_code) if status_code is not None else None,
+                    1 if ok else 0,
+                    clean_error,
+                    max(0, int(duration_ms or 0)),
+                    now,
+                ),
+            )
+            delivery_id = cursor.lastrowid
+            conn.execute(
+                "UPDATE webhooks SET last_status = ?, last_error = ?, last_sent_at = ? WHERE id = ?",
+                (int(status_code) if status_code is not None else None, clean_error, now, int(webhook_id)),
+            )
+            # Keep the most recent 50 deliveries per webhook so SQLite stays compact.
+            conn.execute(
+                """DELETE FROM webhook_deliveries
+                   WHERE webhook_id = ? AND id NOT IN (
+                       SELECT id FROM webhook_deliveries WHERE webhook_id = ? ORDER BY id DESC LIMIT 50
+                   )""",
+                (int(webhook_id), int(webhook_id)),
+            )
+            row = conn.execute("SELECT * FROM webhook_deliveries WHERE id = ?", (delivery_id,)).fetchone()
+        return _delivery_dict(row)
+
+    def list_webhook_deliveries(self, webhook_id: int, limit: int = 20) -> List[dict]:
+        max_rows = max(1, min(int(limit or 20), 100))
+        with self._db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM webhook_deliveries WHERE webhook_id = ? ORDER BY id DESC LIMIT ?",
+                (int(webhook_id), max_rows),
+            ).fetchall()
+        return [_delivery_dict(r) for r in rows]
+
     def backlog(self, service: str = "", now: Optional[float] = None, window_key: str = "30d") -> dict:
         """Open vulnerabilities by severity at the end of each time bucket: the backlog, which stays
         level on a day when nothing is found or fixed. A finding counts from its first report until
@@ -1414,6 +1695,198 @@ def _validate_policy(data: dict) -> dict:
     }
 
 
+def _default_webhook_name(kind: str, url: str) -> str:
+    labels = {"slack": "Slack", "discord": "Discord", "teams": "Microsoft Teams"}
+    if kind in labels:
+        return labels[kind]
+    host = (urlsplit(url).hostname or "webhook").strip()
+    return f"Webhook ({host})"[:80]
+
+
+def _validate_str_list(raw, field: str, max_items: int, max_len: int, lower: bool = False) -> List[str]:
+    if raw is None or raw == "":
+        return []
+    if isinstance(raw, str):
+        items = [p.strip() for p in raw.split(",") if p.strip()]
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        raise InvalidFinding(f"{field} must be a list of strings")
+    if len(items) > max_items:
+        raise InvalidFinding(f"{field} accepts at most {max_items} items")
+    out: List[str] = []
+    seen = set()
+    for item in items:
+        if not isinstance(item, str):
+            raise InvalidFinding(f"{field} entries must be strings")
+        cleaned = item.strip()
+        if lower:
+            cleaned = re.sub(r"[^a-z0-9._-]", "", cleaned.lower())
+        if not cleaned or len(cleaned) > max_len or any(ord(c) < 32 or ord(c) == 127 for c in cleaned):
+            raise InvalidFinding(f"invalid {field} entry: {item!r}")
+        if cleaned not in seen:
+            seen.add(cleaned)
+            out.append(cleaned)
+    return out
+
+
+def _validate_webhook(data: dict, existing: Optional[sqlite3.Row] = None,
+                      allow_private: bool = False) -> dict:
+    if not isinstance(data, dict):
+        raise InvalidFinding("webhook payload must be a JSON object")
+
+    raw_url = data.get("url")
+    if existing is not None and (raw_url is None or (isinstance(raw_url, str) and not raw_url.strip())):
+        url = existing["url"]
+    else:
+        try:
+            url = validate_webhook_url(raw_url, allow_private=allow_private, resolve_dns=False)
+        except WebhookValidationError as exc:
+            raise InvalidFinding(str(exc)) from exc
+
+    raw_kind = data.get("kind")
+    if raw_kind is None or raw_kind == "" or raw_kind == "auto":
+        kind = existing["kind"] if (existing is not None and raw_kind is None) else detect_webhook_kind(url)
+    elif isinstance(raw_kind, str) and raw_kind.strip().lower() in WEBHOOK_KINDS:
+        kind = raw_kind.strip().lower()
+    else:
+        raise InvalidFinding(f"kind must be one of {', '.join(WEBHOOK_KINDS)}")
+
+    raw_name = data.get("name")
+    if raw_name is None:
+        name = existing["name"] if existing is not None else _default_webhook_name(kind, url)
+    elif isinstance(raw_name, str):
+        cleaned_name = re.sub(r"[\x00-\x1f\x7f]", "", raw_name).strip()[:80]
+        name = cleaned_name or _default_webhook_name(kind, url)
+    else:
+        raise InvalidFinding("name must be a string")
+
+    if "secret" not in data or data.get("secret") is None:
+        secret = existing["secret"] if existing is not None else None
+    elif isinstance(data["secret"], str):
+        stripped = data["secret"].strip()
+        if len(stripped) > 256:
+            raise InvalidFinding("secret must be 256 characters or fewer")
+        if any(ord(c) < 32 or ord(c) == 127 for c in stripped):
+            raise InvalidFinding("secret contains invalid control characters")
+        secret = stripped or None
+    else:
+        raise InvalidFinding("secret must be a string or null")
+
+    raw_enabled = data.get("enabled")
+    if raw_enabled is None:
+        enabled = bool(existing["enabled"]) if existing is not None else True
+    elif isinstance(raw_enabled, bool):
+        enabled = raw_enabled
+    else:
+        raise InvalidFinding("enabled must be a boolean")
+
+    if "events" not in data or data.get("events") is None:
+        events = (
+            _decode_json_list(existing["events"]) or list(DEFAULT_WEBHOOK_EVENTS)
+            if existing is not None
+            else list(DEFAULT_WEBHOOK_EVENTS)
+        )
+    else:
+        raw_events = data["events"]
+        if isinstance(raw_events, str):
+            raw_events = [e.strip() for e in raw_events.split(",") if e.strip()]
+        if not isinstance(raw_events, list) or not raw_events:
+            raise InvalidFinding(f"events must be a non-empty list from: {', '.join(WEBHOOK_EVENTS)}")
+        events = []
+        for ev in raw_events:
+            if not isinstance(ev, str) or ev.strip().lower() not in WEBHOOK_EVENTS:
+                raise InvalidFinding(f"unknown webhook event {ev!r}; choose from {', '.join(WEBHOOK_EVENTS)}")
+            canon = ev.strip().lower()
+            if canon not in events:
+                events.append(canon)
+
+    raw_sev = data.get("min_severity")
+    if raw_sev is None or raw_sev == "":
+        min_severity = existing["min_severity"] if existing is not None else "high"
+    elif isinstance(raw_sev, str) and raw_sev.strip().lower() in SEVERITIES:
+        min_severity = raw_sev.strip().lower()
+    else:
+        raise InvalidFinding(f"min_severity must be one of {', '.join(SEVERITIES)}")
+
+    if "services" not in data or data.get("services") is None:
+        services = _decode_json_list(existing["services"]) or [] if existing is not None else []
+    else:
+        services = _validate_str_list(data["services"], "services", max_items=100, max_len=120, lower=False)
+
+    if "environments" not in data or data.get("environments") is None:
+        environments = _decode_json_list(existing["environments"]) or [] if existing is not None else []
+    else:
+        environments = _validate_str_list(data["environments"], "environments", max_items=50, max_len=40, lower=True)
+
+    raw_cd = data.get("cooldown_seconds")
+    if raw_cd is None or raw_cd == "":
+        cooldown_seconds = int(existing["cooldown_seconds"]) if existing is not None else 300
+    else:
+        if isinstance(raw_cd, bool):
+            raise InvalidFinding("cooldown_seconds must be an integer between 0 and 86400")
+        try:
+            cooldown_seconds = int(raw_cd)
+        except (TypeError, ValueError) as exc:
+            raise InvalidFinding("cooldown_seconds must be an integer between 0 and 86400") from exc
+        if cooldown_seconds < 0 or cooldown_seconds > 86400:
+            raise InvalidFinding("cooldown_seconds must be between 0 and 86400")
+
+    return {
+        "name": name,
+        "kind": kind,
+        "url": url,
+        "secret": secret,
+        "enabled": enabled,
+        "events": events,
+        "min_severity": min_severity,
+        "services": services,
+        "environments": environments,
+        "cooldown_seconds": cooldown_seconds,
+    }
+
+
+def _webhook_dict(row: sqlite3.Row, include_secrets: bool = False) -> dict:
+    item = {
+        "id": row["id"],
+        "name": row["name"],
+        "kind": row["kind"],
+        "url_masked": mask_webhook_url(row["url"]),
+        "has_secret": bool(row["secret"]),
+        "enabled": bool(row["enabled"]),
+        "events": _decode_json_list(row["events"]) or list(DEFAULT_WEBHOOK_EVENTS),
+        "min_severity": row["min_severity"],
+        "services": _decode_json_list(row["services"]) or [],
+        "environments": _decode_json_list(row["environments"]) or [],
+        "cooldown_seconds": int(row["cooldown_seconds"] or 0),
+        "from_env": bool(row["env_key"]),
+        "last_status": row["last_status"],
+        "last_error": row["last_error"],
+        "last_sent_at": row["last_sent_at"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+    if include_secrets:
+        item["url"] = row["url"]
+        item["secret"] = row["secret"]
+    return item
+
+
+def _delivery_dict(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "webhook_id": row["webhook_id"],
+        "event": row["event"],
+        "finding_id": row["finding_id"],
+        "service": row["service"],
+        "status_code": row["status_code"],
+        "ok": bool(row["ok"]),
+        "error": row["error"],
+        "duration_ms": int(row["duration_ms"] or 0),
+        "sent_at": row["sent_at"],
+    }
+
+
 def _twin_of(conn: sqlite3.Connection, row) -> Optional[sqlite3.Row]:
     """The other kind of report on the same code and input (see _TWIN), if there is one."""
     other = "exploit" if row["kind"] == "vulnerable" else "vulnerable"
@@ -1455,7 +1928,8 @@ def _adopt_legacy(conn: sqlite3.Connection, row: dict) -> Optional[sqlite3.Row]:
     if bare == function:
         return None  # nothing to adopt: the fingerprint is the one the migration gave it
     found = conn.execute(
-        """SELECT id FROM findings WHERE scheme = 1 AND service = ? AND rule = ? AND kind = ? AND file = ?
+        """SELECT id, status, occurrences, blocked_count, environment, release
+           FROM findings WHERE scheme = 1 AND service = ? AND rule = ? AND kind = ? AND file = ?
                AND function = ? AND sink IS ? AND source_origin IS ? AND source_name IS ?
            ORDER BY last_seen DESC LIMIT 1""",
         (row["service"], row["rule"], row["kind"], row["file"], bare, row["sink"], row["source_origin"],

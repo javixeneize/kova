@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Real-time webhooks in `kova-server` & Dashboard Alerts UI**:
+  - Native **Slack** (Block Kit), **Discord** (Embeds), **Microsoft Teams** (Adaptive Cards v1.4), and **Generic JSON** webhooks signed with **HMAC-SHA256** (`X-Kova-Signature-256`, `X-Kova-Event`, `X-Kova-Delivery`, `X-Kova-Timestamp`; schema in `spec/protocol/webhook.schema.json`).
+  - Trigger filtering (`finding.new`, `attack.exploited`, `attack.blocked`), minimum severity (`critical`/`high`/`medium`/`low`), app & environment (`IAST_ENV`) scoping, per-finding anti-spam cooldowns, async non-blocking delivery queue with 5xx retry, delivery history log, and live **Test** ping from the new Dashboard **Alerts** tab.
+  - Hardened by default: SSRF & DNS-rebinding defense (blocks loopback/private/link-local/cloud-metadata IPs unless `--allow-private-webhooks` / `IAST_SERVER_ALLOW_PRIVATE_WEBHOOKS=1`), no HTTP redirects, mention/markdown sanitization for untrusted payloads, secret & URL token redaction in API responses, plus CLI/env seeding (`IAST_SERVER_WEBHOOK_URL`, `IAST_SERVER_PUBLIC_URL`).
 - **Production controls & live hot-reload policies (all 4 agents + collector + dashboard)**:
   - **Granular per-rule RASP blocking (`IAST_UNBLOCK_RULES` & `IAST_BLOCK_RULES`)**: all blockable exploit rules default to blocked in `block` mode; remove individual rules from blocking via env or live policy while keeping detection & reporting active.
   - **Path exclusions (`IAST_EXCLUDE_PATHS`)**: linear-time ReDoS-safe wildcard (`*`) glob patterns (e.g. `/health,/metrics,/static/*`) skip request instrumentation completely across Python, Node.js, Java, and Go (including AWS Lambda).
