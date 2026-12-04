@@ -64,10 +64,12 @@ const surfaceHint = computed(() => {
         class="grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-sm font-bold text-white shadow-sm"
         :class="appAvatarClass(service)"
       >{{ appInitials(service) }}</span>
-      <div class="flex min-w-0 items-center gap-2">
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
         <h1 class="truncate text-2xl font-semibold tracking-tight">{{ service }}</h1>
         <span v-if="languageOf(app)" class="tag shrink-0">{{ languageOf(app) }}</span>
         <span v-if="app?.framework" class="tag shrink-0">{{ frameworkLabel(app.framework) }}</span>
+        <span v-if="app?.environment" class="tag shrink-0 font-medium text-accent-ink">{{ app.environment }}</span>
+        <span v-if="app?.release" class="tag shrink-0 font-mono" :title="`Release: ${app.release}`">{{ app.release }}</span>
       </div>
     </section>
 

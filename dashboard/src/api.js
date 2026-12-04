@@ -3,7 +3,10 @@ async function request(path, options = {}) {
     ...options,
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
   })
-  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new Error(body?.error || `${response.status} ${response.statusText}`)
+  }
   return response.json()
 }
 
@@ -50,6 +53,28 @@ export function deleteNote(findingId, noteId) {
 
 export function deleteService(service) {
   return request(`/api/services/${encodeURIComponent(service)}`, { method: 'DELETE' })
+}
+
+export function getPolicies() {
+  return request('/api/policies')
+}
+
+export function getPolicyDetail(service = '*') {
+  const target = service || '*'
+  return request(`/api/policy/${encodeURIComponent(target)}`)
+}
+
+export function savePolicy(service, payload) {
+  const target = service || '*'
+  return request(`/api/policy/${encodeURIComponent(target)}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deletePolicy(service) {
+  const target = service || '*'
+  return request(`/api/policy/${encodeURIComponent(target)}`, { method: 'DELETE' })
 }
 
 export function exportUrl(format, filters) {

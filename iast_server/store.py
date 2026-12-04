@@ -21,6 +21,27 @@ from urllib.parse import unquote
 SEVERITIES = ("critical", "high", "medium", "low")
 KINDS = ("exploit", "vulnerable")
 STATUSES = ("open", "fixed", "false_positive", "accepted")
+POLICY_MODES = ("report", "block")
+KNOWN_RULES = (
+    {"id": "sql-injection", "severity": "critical", "blockable": True, "category": "database"},
+    {"id": "nosql-injection", "severity": "critical", "blockable": True, "category": "database"},
+    {"id": "ldap-injection", "severity": "critical", "blockable": True, "category": "ldap"},
+    {"id": "command-injection", "severity": "critical", "blockable": True, "category": "command"},
+    {"id": "argument-injection", "severity": "critical", "blockable": True, "category": "command"},
+    {"id": "code-injection", "severity": "critical", "blockable": True, "category": "code"},
+    {"id": "path-traversal", "severity": "critical", "blockable": True, "category": "filesystem"},
+    {"id": "ssrf", "severity": "critical", "blockable": True, "category": "network"},
+    {"id": "ssti", "severity": "critical", "blockable": True, "category": "template"},
+    {"id": "insecure-deserialization", "severity": "critical", "blockable": True, "category": "code"},
+    {"id": "xxe", "severity": "critical", "blockable": True, "category": "xml"},
+    {"id": "prototype-pollution", "severity": "high", "blockable": True, "category": "code"},
+    {"id": "regex-injection", "severity": "high", "blockable": True, "category": "regex"},
+    {"id": "reflected-xss", "severity": "high", "blockable": True, "category": "response"},
+    {"id": "open-redirect", "severity": "medium", "blockable": True, "category": "response"},
+    {"id": "weak-hash", "severity": "medium", "blockable": False, "category": "crypto"},
+    {"id": "insecure-cookie", "severity": "medium", "blockable": False, "category": "response"},
+)
+_RULE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 try:
     # A finding is as serious as its rule says, attack seen or not. The agent's rules are the one
@@ -45,10 +66,11 @@ _TRIAGED = ("false_positive", "accepted")  # decisions that carry over to the sa
 #   7 -> a whole file path from a request is an attack only when it goes for system files or secrets
 #   8 -> a finding counts its blocked attempts (blocked_count), not only whether the latest one was
 #   9 -> findings and routes say which language the reporting agent is for (language)
-_VERSION = 9
+#  10 -> deployment environment/release tags on findings and routes, plus live runtime policies
+_VERSION = 10
 _SEVERITY_ORDER = "CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END"
 _STATUS_ORDER = "CASE status WHEN 'open' THEN 0 WHEN 'fixed' THEN 1 WHEN 'accepted' THEN 2 ELSE 3 END"
-_FILTERS = ("service", "severity", "rule", "kind", "status")  # columns that can be filtered on
+_FILTERS = ("service", "severity", "rule", "kind", "status", "environment")  # columns that can be filtered on
 _EVENT_DAYS = 30  # events older than this are pruned on open and periodically on ingest
 _PRUNE_INTERVAL = 3600  # at most once per hour while running
 _MAX_HITS = 1000  # route counts taken per report; an agent sends at most this many distinct paths
@@ -110,6 +132,8 @@ CREATE TABLE IF NOT EXISTS findings (
     path TEXT,
     framework TEXT,
     language TEXT,
+    environment TEXT,
+    release TEXT,
     file TEXT,
     line INTEGER,
     function TEXT,
@@ -150,12 +174,25 @@ CREATE TABLE IF NOT EXISTS routes (
     line INTEGER NOT NULL DEFAULT 0,
     framework TEXT,
     language TEXT,
+    environment TEXT,
+    release TEXT,
     last_seen TEXT NOT NULL,
     hits INTEGER NOT NULL DEFAULT 0,
     last_hit TEXT,
     UNIQUE(service, method, path)
 );
 CREATE INDEX IF NOT EXISTS routes_by_service ON routes (service);
+CREATE TABLE IF NOT EXISTS policies (
+    service TEXT PRIMARY KEY,
+    enabled INTEGER,
+    mode TEXT,
+    block_rules TEXT,
+    unblock_rules TEXT,
+    disabled_rules TEXT,
+    exclude_paths TEXT,
+    version INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -198,6 +235,8 @@ class Store:
                 _count_blocked(conn)
             if version < 9:
                 _add_language(conn)
+            if version < 10:
+                _add_env_release(conn)
             if version < _VERSION:
                 conn.execute(f"PRAGMA user_version = {_VERSION}")
             conn.execute("DELETE FROM events WHERE at < ?", (time.time() - _EVENT_DAYS * 86400,))
@@ -254,10 +293,13 @@ class Store:
                        source_value = ?, method = ?, path = ?, line = ?, stack = ?, scheme = 2,
                        blocked = ?, blocked_count = blocked_count + ?,
                        language = COALESCE(?, language),
+                       environment = COALESCE(?, environment),
+                       release = COALESCE(?, release),
                        status = CASE status WHEN 'fixed' THEN 'open' ELSE status END
                    WHERE id = ?""",
                 (now, row["sink_value"], row["source_value"], row["method"], row["path"], row["line"],
-                 row["stack"], row["blocked"], row["blocked"], row["language"], existing["id"]),
+                 row["stack"], row["blocked"], row["blocked"], row["language"], row["environment"],
+                 row["release"], existing["id"]),
             )
             finding_id, outcome = existing["id"], "updated"
         # Reported again, the code is not fixed: neither is its twin.
@@ -520,17 +562,21 @@ class Store:
             events_removed = conn.execute("DELETE FROM events WHERE service = ?", (service,)).rowcount
             findings_removed = conn.execute("DELETE FROM findings WHERE service = ?", (service,)).rowcount
             routes_removed = conn.execute("DELETE FROM routes WHERE service = ?", (service,)).rowcount
+            policy_removed = conn.execute("DELETE FROM policies WHERE service = ?", (service,)).rowcount
         return {"service": service, "findings_deleted": findings_removed, "events_deleted": events_removed,
-                "routes_deleted": routes_removed}
+                "routes_deleted": routes_removed, "policy_deleted": policy_removed > 0}
 
     def ingest_routes(self, service: str, framework: str, items: Sequence[dict],
-                      language: Optional[str] = None) -> int:
+                      language: Optional[str] = None, environment: Optional[str] = None,
+                      release: Optional[str] = None) -> int:
         """Upsert the HTTP routes an app exposes, as its agent discovered them at startup."""
         svc = (_text(service, 120) or "").strip()
         if not svc:
             raise InvalidFinding("service is required")
         fw = _text(framework, 30) or ""
         lang = _language(language, fw)
+        env = _environment(environment)
+        rel = _release(release)
         now = _now()
         clean = []
         for raw in items[:500]:
@@ -545,19 +591,22 @@ class Store:
             except (TypeError, ValueError):
                 line = 0
             clean.append((svc, method, path, _text(raw.get("handler"), 200) or "",
-                          _text(raw.get("file"), 500) or "", line, fw, lang, now))
+                          _text(raw.get("file"), 500) or "", line, fw, lang, env, rel, now))
         if not clean:
             return 0
         with self._write_tx() as conn:
             conn.executemany(
-                """INSERT INTO routes (service, method, path, handler, file, line, framework, language, last_seen)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """INSERT INTO routes (service, method, path, handler, file, line, framework, language,
+                                       environment, release, last_seen)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(service, method, path) DO UPDATE SET
                        handler = CASE WHEN excluded.handler != '' THEN excluded.handler ELSE routes.handler END,
                        file = CASE WHEN excluded.file != '' THEN excluded.file ELSE routes.file END,
                        line = CASE WHEN excluded.line > 0 THEN excluded.line ELSE routes.line END,
                        framework = CASE WHEN excluded.framework != '' THEN excluded.framework ELSE routes.framework END,
                        language = COALESCE(excluded.language, routes.language),
+                       environment = COALESCE(excluded.environment, routes.environment),
+                       release = COALESCE(excluded.release, routes.release),
                        last_seen = excluded.last_seen""",
                 clean,
             )
@@ -611,24 +660,33 @@ class Store:
         sev_rank = {s: i for i, s in enumerate(SEVERITIES)}
         with self._db() as conn:
             route_rows = conn.execute(
-                "SELECT method, path, handler, file, line, framework, language, hits, last_hit FROM routes "
-                "WHERE service = ? ORDER BY path, method",
+                "SELECT method, path, handler, file, line, framework, language, environment, release, hits, last_hit, last_seen "
+                "FROM routes WHERE service = ? ORDER BY path, method",
                 (service,),
             ).fetchall()
             finding_rows = conn.execute(
                 f"SELECT id, rule, kind, severity, status, blocked, blocked_count, sink, source_origin, source_name, source_value, "
-                f"method, path, file, line, function, framework, language, occurrences, message, last_seen "
+                f"method, path, file, line, function, framework, language, environment, release, occurrences, message, last_seen "
                 f"FROM findings WHERE service = ? ORDER BY {_SEVERITY_ORDER}, path, method",
                 (service,),
             ).fetchall()
 
         framework = ""
         language = None
+        latest_env = ("", None)
+        latest_rel = ("", None)
+        envs_seen = set()
         endpoints: Dict[tuple, dict] = {}
         route_matchers = []
         for r in route_rows:
             framework = framework or (r["framework"] or "")
             language = language or r["language"]
+            if r["environment"]:
+                envs_seen.add(r["environment"])
+                if (r["last_seen"] or "") >= latest_env[0]:
+                    latest_env = (r["last_seen"] or "", r["environment"])
+            if r["release"] and (r["last_seen"] or "") >= latest_rel[0]:
+                latest_rel = (r["last_seen"] or "", r["release"])
             key = ((r["method"] or "GET").upper(), r["path"] or "/")
             endpoints[key] = {
                 "method": key[0], "path": key[1], "search_path": _route_search_path(key[1]),
@@ -655,6 +713,12 @@ class Store:
         for f in finding_rows:
             framework = framework or (f["framework"] or "")
             language = language or f["language"]
+            if f["environment"]:
+                envs_seen.add(f["environment"])
+                if (f["last_seen"] or "") >= latest_env[0]:
+                    latest_env = (f["last_seen"] or "", f["environment"])
+            if f["release"] and (f["last_seen"] or "") >= latest_rel[0]:
+                latest_rel = (f["last_seen"] or "", f["release"])
             method = (f["method"] or "GET").upper()
             raw_path = f["path"] or "/"
             path = _normalize_finding_path(
@@ -784,6 +848,9 @@ class Store:
             "service": service,
             "framework": framework,
             "language": language,
+            "environment": latest_env[1],
+            "environments": sorted(envs_seen),
+            "release": latest_rel[1],
             "stats": {
                 "endpoints": len(ep_list),
                 "vulnerable": vuln_eps,
@@ -798,66 +865,110 @@ class Store:
             "edges": edge_list,
         }
 
-    def summary(self, service: str = "") -> dict:
-        scope, params = ("WHERE service = ?", [service]) if service else ("", [])
+    def summary(self, service: str = "", environment: str = "") -> dict:
+        env = _environment(environment) if environment else None
+        f_clauses, f_params = [], []
+        e_clauses, e_params = [], []
+        if service:
+            f_clauses.append("service = ?")
+            f_params.append(service)
+            e_clauses.append("service = ?")
+            e_params.append(service)
+        if env:
+            f_clauses.append("environment = ?")
+            f_params.append(env)
+            e_clauses.append("finding_id IN (SELECT id FROM findings WHERE environment = ?)")
+            e_params.append(env)
+        scope = ("WHERE " + " AND ".join(f_clauses)) if f_clauses else ""
         joiner = " AND" if scope else " WHERE"
+        e_scope = ("WHERE " + " AND ".join(e_clauses)) if e_clauses else ""
+        e_joiner = " AND" if e_scope else " WHERE"
         open_scope = f"{scope}{joiner} status = 'open'"
         open_vulns = f"{open_scope} AND {_VULN_ROW}"  # each vulnerability once, its attacks folded in
+        svc_f_where = "WHERE environment = ?" if env else ""
+        svc_f_params = [env] if env else []
+        svc_e_extra = " AND finding_id IN (SELECT id FROM findings WHERE environment = ?)" if env else ""
+        svc_e_params = [env] if env else []
         with self._db() as conn:
             open_by_severity = dict.fromkeys(SEVERITIES, 0)
-            for r in conn.execute(f"SELECT severity, COUNT(*) n FROM findings {open_vulns} GROUP BY severity", params):
+            for r in conn.execute(f"SELECT severity, COUNT(*) n FROM findings {open_vulns} GROUP BY severity", f_params):
                 open_by_severity[r["severity"]] = r["n"]
             by_status = dict.fromkeys(STATUSES, 0)
             for r in conn.execute(f"SELECT status, COUNT(*) n FROM findings {scope}{joiner} {_VULN_ROW} GROUP BY status",
-                                  params):
+                                  f_params):
                 by_status[r["status"]] = r["n"]
-            blocked = conn.execute(f"SELECT COUNT(*) FROM events {scope}{joiner} blocked = 1 AND {_REAL_EVENT}",
-                                   params).fetchone()[0]
+            blocked = conn.execute(f"SELECT COUNT(*) FROM events {e_scope}{e_joiner} blocked = 1 AND {_REAL_EVENT}",
+                                   e_params).fetchone()[0]
             if not blocked:  # findings stored before events existed or older than event retention
                 blocked = conn.execute(f"SELECT COALESCE(SUM(blocked_count), 0) FROM findings {scope}{joiner} "
-                                       "blocked_count > 0 AND status != 'false_positive'", params).fetchone()[0]
+                                       "blocked_count > 0 AND status != 'false_positive'", f_params).fetchone()[0]
             # Attack vectors: the distinct attacks behind the attempts counted, whatever became of the code.
             exploits = conn.execute(
-                f"SELECT COUNT(DISTINCT finding_id) FROM events {scope}{joiner} kind = 'exploit' AND {_REAL_EVENT}",
-                params).fetchone()[0]
+                f"SELECT COUNT(DISTINCT finding_id) FROM events {e_scope}{e_joiner} kind = 'exploit' AND {_REAL_EVENT}",
+                e_params).fetchone()[0]
             # Attack attempts (exploit reports), blocked or not; `blocked` counts the stopped ones.
-            attacks = conn.execute(f"SELECT COUNT(*) FROM events {scope}{joiner} kind = 'exploit' AND {_REAL_EVENT}",
-                                   params).fetchone()[0]
+            attacks = conn.execute(f"SELECT COUNT(*) FROM events {e_scope}{e_joiner} kind = 'exploit' AND {_REAL_EVENT}",
+                                   e_params).fetchone()[0]
             by_rule = [dict(r) for r in conn.execute(
                 f"SELECT rule, COUNT(*) AS open FROM findings {open_vulns} GROUP BY rule ORDER BY open DESC, rule",
-                params)]
+                f_params)]
             by_rule_severity: dict[str, dict[str, int]] = {}
             for r in conn.execute(
                 f"SELECT rule, severity, COUNT(*) AS n FROM findings {open_vulns} GROUP BY rule, severity",
-                params,
+                f_params,
             ):
                 bucket = by_rule_severity.setdefault(r["rule"], dict.fromkeys(SEVERITIES, 0))
                 if r["severity"] in bucket:
                     bucket[r["severity"]] = int(r["n"])
             top_paths = [dict(r) for r in conn.execute(
                 f"SELECT method, path, SUM({_VULN_ROW}) AS open, SUM(kind = 'exploit') AS exploits FROM findings {open_scope} "
-                "GROUP BY method, path HAVING open > 0 ORDER BY open DESC, path LIMIT 5", params)]
+                "GROUP BY method, path HAVING open > 0 ORDER BY open DESC, path LIMIT 5", f_params)]
             blocked_by_service = {
                 r["service"]: r["n"]
-                for r in conn.execute(f"SELECT service, COUNT(*) AS n FROM events WHERE blocked = 1 AND {_REAL_EVENT} "
-                                      "GROUP BY service")
+                for r in conn.execute(f"SELECT service, COUNT(*) AS n FROM events WHERE blocked = 1 AND {_REAL_EVENT}"
+                                      f"{svc_e_extra} GROUP BY service", svc_e_params)
             }
             vectors_by_service = {
                 r["service"]: r["n"]
                 for r in conn.execute(f"SELECT service, COUNT(DISTINCT finding_id) AS n FROM events "
-                                      f"WHERE kind = 'exploit' AND {_REAL_EVENT} GROUP BY service")
+                                      f"WHERE kind = 'exploit' AND {_REAL_EVENT}{svc_e_extra} GROUP BY service",
+                                      svc_e_params)
             }
             attacks_by_service = {
                 r["service"]: r["n"]
-                for r in conn.execute(f"SELECT service, COUNT(*) AS n FROM events WHERE kind = 'exploit' AND {_REAL_EVENT} "
-                                      "GROUP BY service")
+                for r in conn.execute(f"SELECT service, COUNT(*) AS n FROM events WHERE kind = 'exploit' AND {_REAL_EVENT}"
+                                      f"{svc_e_extra} GROUP BY service", svc_e_params)
             }
+            top_rule_where = "WHERE status = 'open' AND " + _VULN_ROW + (" AND environment = ?" if env else "")
             top_rule_by_service = {}
             for r in conn.execute(
-                f"SELECT service, rule, COUNT(*) AS n FROM findings WHERE status = 'open' AND {_VULN_ROW} "
-                "GROUP BY service, rule ORDER BY service, n DESC, rule"
+                f"SELECT service, rule, COUNT(*) AS n FROM findings {top_rule_where} "
+                "GROUP BY service, rule ORDER BY service, n DESC, rule",
+                svc_f_params,
             ):
                 top_rule_by_service.setdefault(r["service"], r["rule"])
+            # Track environments and latest release per service across findings and routes.
+            envs_by_service: Dict[str, set] = {}
+            latest_env: Dict[str, tuple] = {}
+            latest_rel: Dict[str, tuple] = {}
+            all_envs: set = set()
+            for table in ("findings", "routes"):
+                for r in conn.execute(
+                    f"SELECT service, environment, release, last_seen FROM {table} "
+                    "WHERE environment IS NOT NULL OR release IS NOT NULL"
+                ):
+                    svc_name = r["service"]
+                    ts = r["last_seen"] or ""
+                    if r["environment"]:
+                        all_envs.add(r["environment"])
+                        envs_by_service.setdefault(svc_name, set()).add(r["environment"])
+                        prev = latest_env.get(svc_name)
+                        if prev is None or ts >= prev[0]:
+                            latest_env[svc_name] = (ts, r["environment"])
+                    if r["release"]:
+                        prev_rel = latest_rel.get(svc_name)
+                        if prev_rel is None or ts >= prev_rel[0]:
+                            latest_rel[svc_name] = (ts, r["release"])
             services = []
             for r in conn.execute(
                     f"SELECT service, SUM(status = 'open' AND {_VULN_ROW}) AS open, SUM({_VULN_ROW}) AS total, "
@@ -870,7 +981,7 @@ class Store:
                     "SUM(status = 'open' AND kind = 'exploit') AS exploits, "
                     "SUM(status = 'open' AND kind = 'exploit' AND occurrences > blocked_count) AS allowed_exploits, "
                     "MAX(framework) AS framework, MAX(language) AS language "
-                    "FROM findings GROUP BY service ORDER BY service"):
+                    f"FROM findings {svc_f_where} GROUP BY service ORDER BY service", svc_f_params):
                 item = dict(r)
                 item["worst"] = SEVERITIES[item["worst"]] if item["worst"] is not None else None
                 for k in ("open", "total", "critical", "high", "medium", "low", "exploits", "allowed_exploits"):
@@ -879,11 +990,15 @@ class Store:
                 item["attacks"] = int(attacks_by_service.get(item["service"], 0))
                 item["exploits"] = int(vectors_by_service.get(item["service"], 0))
                 item["top_rule"] = top_rule_by_service.get(item["service"])
+                item["environment"] = latest_env[item["service"]][1] if item["service"] in latest_env else None
+                item["environments"] = sorted(envs_by_service.get(item["service"], ()))
+                item["release"] = latest_rel[item["service"]][1] if item["service"] in latest_rel else None
                 services.append(item)
             seen_services = {item["service"] for item in services}
             route_rows = conn.execute(
-                "SELECT service, MAX(last_seen) AS last_seen, MAX(framework) AS framework, "
-                "MAX(language) AS language FROM routes GROUP BY service ORDER BY service"
+                f"SELECT service, MAX(last_seen) AS last_seen, MAX(framework) AS framework, "
+                f"MAX(language) AS language FROM routes {svc_f_where} GROUP BY service ORDER BY service",
+                svc_f_params,
             ).fetchall()
             route_language = {r["service"]: r["language"] for r in route_rows}
             for item in services:  # findings from before a language was reported: the routes may say it
@@ -895,12 +1010,97 @@ class Store:
                         "worst": None, "critical": 0, "high": 0, "medium": 0, "low": 0,
                         "exploits": 0, "allowed_exploits": 0, "blocked": 0, "attacks": 0,
                         "framework": r["framework"] or "", "language": r["language"], "top_rule": None,
+                        "environment": latest_env[r["service"]][1] if r["service"] in latest_env else None,
+                        "environments": sorted(envs_by_service.get(r["service"], ())),
+                        "release": latest_rel[r["service"]][1] if r["service"] in latest_rel else None,
                     })
             services.sort(key=lambda s: s["service"])
             rules = sorted(r[0] for r in conn.execute("SELECT DISTINCT rule FROM findings"))
         return {"open": open_by_severity, "status": by_status, "blocked": blocked, "exploits": exploits,
                 "attacks": attacks, "by_rule": by_rule, "by_rule_severity": by_rule_severity,
-                "top_paths": top_paths, "services": services, "rules": rules}
+                "top_paths": top_paths, "services": services, "rules": rules,
+                "environments": sorted(all_envs)}
+
+    def get_policy(self, service: str = "*", effective: bool = True) -> Optional[dict]:
+        """Return the effective (or raw) runtime protection policy for `service` (or '*' global)."""
+        svc = _policy_service(service)
+        with self._db() as conn:
+            svc_row = conn.execute("SELECT * FROM policies WHERE service = ?", (svc,)).fetchone()
+            global_row = None
+            if effective and svc != "*":
+                global_row = conn.execute("SELECT * FROM policies WHERE service = '*'", ()).fetchone()
+        raw_svc = _policy_dict(svc_row) if svc_row is not None else None
+        if not effective:
+            return raw_svc
+        raw_global = _policy_dict(global_row) if global_row is not None else None
+        return _merge_policy(svc, raw_svc, raw_global)
+
+    def get_policy_detail(self, service: str = "*") -> dict:
+        """Return raw service override, global default, resolved effective policy, and rule metadata."""
+        svc = _policy_service(service)
+        with self._db() as conn:
+            svc_row = conn.execute("SELECT * FROM policies WHERE service = ?", (svc,)).fetchone()
+            global_row = conn.execute("SELECT * FROM policies WHERE service = '*'", ()).fetchone()
+        raw_svc = _policy_dict(svc_row) if svc_row is not None else None
+        raw_global = _policy_dict(global_row) if global_row is not None else None
+        effective = _merge_policy(svc, raw_svc, raw_global if svc != "*" else None)
+        return {
+            "service": svc,
+            "policy": raw_svc,
+            "global": raw_global,
+            "effective": effective,
+            "etag": policy_etag(effective),
+            "rules": list(KNOWN_RULES),
+        }
+
+    def list_policies(self) -> dict:
+        """Return all stored runtime protection policies and the canonical rule metadata."""
+        with self._db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM policies ORDER BY CASE WHEN service = '*' THEN 0 ELSE 1 END, service"
+            ).fetchall()
+        return {"policies": [_policy_dict(r) for r in rows], "rules": list(KNOWN_RULES)}
+
+    def set_policy(self, service: str, data: dict) -> dict:
+        """Validate and upsert the runtime policy for `service` (or '*' for global defaults)."""
+        svc = _policy_service(service, allow_default=False)
+        clean = _validate_policy(data)
+        now = _now()
+        with self._write_tx() as conn:
+            conn.execute(
+                """INSERT INTO policies (service, enabled, mode, block_rules, unblock_rules,
+                                         disabled_rules, exclude_paths, version, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+                   ON CONFLICT(service) DO UPDATE SET
+                       enabled = excluded.enabled,
+                       mode = excluded.mode,
+                       block_rules = excluded.block_rules,
+                       unblock_rules = excluded.unblock_rules,
+                       disabled_rules = excluded.disabled_rules,
+                       exclude_paths = excluded.exclude_paths,
+                       version = policies.version + 1,
+                       updated_at = excluded.updated_at""",
+                (
+                    svc,
+                    None if clean["enabled"] is None else (1 if clean["enabled"] else 0),
+                    clean["mode"],
+                    None if clean["block_rules"] is None else json.dumps(clean["block_rules"]),
+                    None if clean["unblock_rules"] is None else json.dumps(clean["unblock_rules"]),
+                    None if clean["disabled_rules"] is None else json.dumps(clean["disabled_rules"]),
+                    None if clean["exclude_paths"] is None else json.dumps(clean["exclude_paths"]),
+                    now,
+                ),
+            )
+        return self.get_policy_detail(svc)
+
+    def delete_policy(self, service: str) -> dict:
+        """Remove a stored runtime policy so the app falls back to global/local env defaults."""
+        svc = _policy_service(service, allow_default=False)
+        with self._write_tx() as conn:
+            deleted = conn.execute("DELETE FROM policies WHERE service = ?", (svc,)).rowcount > 0
+        detail = self.get_policy_detail(svc)
+        detail["deleted"] = deleted
+        return detail
 
     def backlog(self, service: str = "", now: Optional[float] = None, window_key: str = "30d") -> dict:
         """Open vulnerabilities by severity at the end of each time bucket: the backlog, which stays
@@ -1012,6 +1212,8 @@ def _normalise(finding: dict) -> dict:
         "path": _text(request.get("path"), 500),
         "framework": _text(request.get("framework"), 30),
         "language": _language(finding.get("language"), request.get("framework")),
+        "environment": _environment(finding.get("environment")),
+        "release": _release(finding.get("release")),
         "file": file,
         "line": line,
         "function": _text(location.get("function"), 200),
@@ -1047,6 +1249,169 @@ def _language(value, framework=None) -> Optional[str]:
     if name:
         return _LANGUAGE_ALIASES.get(name) or re.sub(r"[^a-z0-9_+-]", "", name)[:20] or None
     return _FRAMEWORK_LANGUAGE.get((_text(framework, 30) or "").strip().lower())
+
+
+def _environment(value) -> Optional[str]:
+    """Deployment environment tag (e.g. production, staging, ci, dev), lowercase."""
+    raw = (_text(value, 40) or "").strip().lower()
+    if not raw:
+        return None
+    return re.sub(r"[^a-z0-9._-]", "", raw)[:40] or None
+
+
+def _release(value) -> Optional[str]:
+    """Deployed version or commit SHA (e.g. v1.4.2, a1b2c3d)."""
+    raw = (_text(value, 80) or "").strip()
+    if not raw:
+        return None
+    return re.sub(r"[\x00-\x1f\x7f]", "", raw)[:80] or None
+
+
+def _policy_service(value, allow_default: bool = True) -> str:
+    raw = (_text(value, 120) or "").strip()
+    if not raw:
+        if allow_default:
+            return "*"
+        raise InvalidFinding("service name is required")
+    if any(ord(c) < 32 or ord(c) == 127 for c in raw):
+        raise InvalidFinding("service name contains invalid control characters")
+    return raw
+
+
+def _decode_json_list(raw: Optional[str]) -> Optional[List[str]]:
+    if raw is None:
+        return None
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, list) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _policy_dict(row: sqlite3.Row) -> dict:
+    return {
+        "service": row["service"],
+        "version": int(row["version"] or 1),
+        "enabled": None if row["enabled"] is None else bool(row["enabled"]),
+        "mode": row["mode"],
+        "block_rules": _decode_json_list(row["block_rules"]),
+        "unblock_rules": _decode_json_list(row["unblock_rules"]),
+        "disabled_rules": _decode_json_list(row["disabled_rules"]),
+        "exclude_paths": _decode_json_list(row["exclude_paths"]),
+        "updated_at": row["updated_at"],
+    }
+
+
+def _merge_policy(service: str, svc_policy: Optional[dict], global_policy: Optional[dict]) -> dict:
+    def _pick(key: str):
+        if svc_policy is not None and svc_policy.get(key) is not None:
+            return svc_policy[key]
+        if global_policy is not None and global_policy.get(key) is not None:
+            return global_policy[key]
+        return None
+
+    svc_ver = int(svc_policy["version"]) if svc_policy is not None else 0
+    glob_ver = int(global_policy["version"]) if global_policy is not None else 0
+    updated_at = max(
+        filter(None, (svc_policy["updated_at"] if svc_policy else None,
+                      global_policy["updated_at"] if global_policy else None)),
+        default=None,
+    )
+    source = "service" if svc_policy is not None else ("global" if global_policy is not None else "default")
+    return {
+        "service": service,
+        "version": svc_ver + glob_ver,
+        "source": source,
+        "enabled": _pick("enabled"),
+        "mode": _pick("mode"),
+        "block_rules": _pick("block_rules"),
+        "unblock_rules": _pick("unblock_rules"),
+        "disabled_rules": _pick("disabled_rules"),
+        "exclude_paths": _pick("exclude_paths"),
+        "updated_at": updated_at,
+    }
+
+
+def policy_etag(policy: dict) -> str:
+    """Strong ETag derived from the effective policy content and version so any change—including
+    deleting an override back to defaults—always invalidates agent caches."""
+    canonical = json.dumps({
+        "version": policy.get("version", 0),
+        "source": policy.get("source"),
+        "enabled": policy.get("enabled"),
+        "mode": policy.get("mode"),
+        "block_rules": policy.get("block_rules"),
+        "unblock_rules": policy.get("unblock_rules"),
+        "disabled_rules": policy.get("disabled_rules"),
+        "exclude_paths": policy.get("exclude_paths"),
+    }, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(canonical.encode()).hexdigest()[:12]
+    return f'"v{policy.get("version", 0)}-{digest}"'
+
+
+def _validate_rule_list(value, field: str) -> Optional[List[str]]:
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise InvalidFinding(f"{field} must be a list of rule IDs or null")
+    if len(value) > 50:
+        raise InvalidFinding(f"{field} accepts at most 50 rules")
+    out: List[str] = []
+    seen = set()
+    for item in value:
+        if not isinstance(item, str):
+            raise InvalidFinding(f"{field} entries must be strings")
+        name = item.strip().lower()
+        if not _RULE_ID_RE.match(name):
+            raise InvalidFinding(f"invalid rule id in {field}: {item!r}")
+        if name not in seen:
+            seen.add(name)
+            out.append(name)
+    return out
+
+
+def _validate_path_list(value) -> Optional[List[str]]:
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise InvalidFinding("exclude_paths must be a list of path patterns or null")
+    if len(value) > 100:
+        raise InvalidFinding("exclude_paths accepts at most 100 patterns")
+    out: List[str] = []
+    seen = set()
+    for item in value:
+        if not isinstance(item, str):
+            raise InvalidFinding("exclude_paths entries must be strings")
+        pat = item.strip()
+        if not pat or len(pat) > 200 or not pat.startswith("/") or any(ord(c) < 32 or ord(c) == 127 for c in pat):
+            raise InvalidFinding(f"invalid exclude_paths pattern: {item!r} (must start with '/')")
+        if pat not in seen:
+            seen.add(pat)
+            out.append(pat)
+    return out
+
+
+def _validate_policy(data: dict) -> dict:
+    if not isinstance(data, dict):
+        raise InvalidFinding("policy must be a JSON object")
+    enabled = data.get("enabled")
+    if enabled is not None and not isinstance(enabled, bool):
+        raise InvalidFinding("enabled must be true, false, or null")
+    mode = data.get("mode")
+    if mode == "":
+        mode = None
+    if mode is not None:
+        if not isinstance(mode, str) or mode.strip().lower() not in POLICY_MODES:
+            raise InvalidFinding(f"mode must be one of {', '.join(POLICY_MODES)}, or null")
+        mode = mode.strip().lower()
+    return {
+        "enabled": enabled,
+        "mode": mode,
+        "block_rules": _validate_rule_list(data.get("block_rules"), "block_rules"),
+        "unblock_rules": _validate_rule_list(data.get("unblock_rules"), "unblock_rules"),
+        "disabled_rules": _validate_rule_list(data.get("disabled_rules"), "disabled_rules"),
+        "exclude_paths": _validate_path_list(data.get("exclude_paths")),
+    }
 
 
 def _twin_of(conn: sqlite3.Connection, row) -> Optional[sqlite3.Row]:
@@ -1198,6 +1563,16 @@ def _add_language(conn: sqlite3.Connection) -> None:
         if "language" not in {column[1] for column in conn.execute(f"PRAGMA table_info({table})")}:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN language TEXT")
         conn.execute(f"UPDATE {table} SET language = 'python' WHERE language IS NULL OR language = ''")
+
+
+def _add_env_release(conn: sqlite3.Connection) -> None:
+    """Version 10: findings and routes carry optional deployment environment and release tags."""
+    for table in ("findings", "routes"):
+        cols = {column[1] for column in conn.execute(f"PRAGMA table_info({table})")}
+        if "environment" not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN environment TEXT")
+        if "release" not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN release TEXT")
 
 
 def _add_route_hits(conn: sqlite3.Connection) -> None:

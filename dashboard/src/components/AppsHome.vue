@@ -70,9 +70,10 @@ const enriched = computed(() =>
 // The filters stack: an app shows when it matches every one set. Framework offers the frameworks of
 // the language picked (all of them while none is); severity is the worst one the app has open;
 // attacks, the worst way an attack on it ended.
-const filters = reactive({ language: '', framework: '', severity: '', attacks: '' })
+const filters = reactive({ environment: '', language: '', framework: '', severity: '', attacks: '' })
 const activeFilters = computed(() => Object.values(filters).filter(Boolean).length)
 const languageKey = (app) => languageKeyOf(app) || 'other'
+const appEnvs = (app) => (Array.isArray(app.environments) && app.environments.length ? app.environments : app.environment ? [app.environment] : [])
 // By name, with the apps of no known language last.
 const byLabel = ([keyA, a], [keyB, b]) => (keyA === 'other') - (keyB === 'other') || a.localeCompare(b)
 
@@ -82,12 +83,22 @@ function clearFilters() {
 
 // Whether an app passes the filters; `skip` leaves one out, to count what each of its values leaves.
 function matches(app, skip = '') {
+  if (skip !== 'environment' && filters.environment && !appEnvs(app).includes(filters.environment)) return false
   if (skip !== 'language' && filters.language && languageKey(app) !== filters.language) return false
   if (skip !== 'framework' && filters.framework && app.fwKey !== filters.framework) return false
   if (skip !== 'severity' && filters.severity && (app.worst || 'none') !== filters.severity) return false
   if (skip !== 'attacks' && filters.attacks && app.outcome !== filters.attacks) return false
   return true
 }
+
+const environmentOptions = computed(() => {
+  const pool = enriched.value.filter((a) => matches(a, 'environment'))
+  const all = new Set()
+  for (const app of enriched.value) for (const env of appEnvs(app)) all.add(env)
+  return [...all]
+    .sort((a, b) => a.localeCompare(b))
+    .map((env) => ({ value: env, label: env, count: pool.filter((a) => appEnvs(a).includes(env)).length }))
+})
 
 const languageOptions = computed(() => {
   const pool = enriched.value.filter((a) => matches(a, 'language'))
@@ -143,7 +154,8 @@ const scopeApps = computed(() => enriched.value.filter((a) => matches(a)))
 // A tile opens its table on the apps the filters leave (on all of them while none is set).
 function openTable(event, patch = {}) {
   if (!activeFilters.value) return emit(event, patch)
-  if (scopeApps.value.length) emit(event, { ...patch, apps: scopeApps.value.map((a) => a.service).join(',') })
+  const extra = filters.environment ? { environment: filters.environment } : {}
+  if (scopeApps.value.length) emit(event, { ...patch, ...extra, apps: scopeApps.value.map((a) => a.service).join(',') })
 }
 
 const filteredApps = computed(() => {
@@ -182,6 +194,8 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
     <div v-if="services.length" class="flex flex-wrap items-center justify-between gap-3">
       <h1 class="sr-only">Applications</h1>
       <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter applications">
+        <FilterMenu v-if="environmentOptions.length" v-model="filters.environment" label="Environment" icon="server"
+          heading="Environment" any-label="All environments" :options="environmentOptions" />
         <FilterMenu v-model="filters.language" label="Language" icon="code" heading="Language"
           any-label="All languages" :options="languageOptions" />
         <FilterMenu v-model="filters.framework" label="Framework" icon="layers"
@@ -281,9 +295,11 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
             <h3 class="truncate text-base font-semibold tracking-tight group-hover:text-accent-ink">
               {{ app.service }}
             </h3>
-            <div class="mt-1 flex items-center gap-1.5 overflow-hidden text-xs text-ink-2">
+            <div class="mt-1 flex flex-wrap items-center gap-1.5 overflow-hidden text-xs text-ink-2">
               <span v-if="languageOf(app)" class="tag shrink-0">{{ languageOf(app) }}</span>
               <span v-if="app.fw" class="tag shrink-0">{{ app.fw }}</span>
+              <span v-if="app.environment" class="tag shrink-0 font-medium text-accent-ink">{{ app.environment }}</span>
+              <span v-if="app.release" class="tag shrink-0 font-mono" :title="`Release: ${app.release}`">{{ app.release }}</span>
               <span v-if="app.last_seen" class="truncate text-[11px] text-muted" :title="`Active ${ago(app.last_seen, now)}`">
                 {{ ago(app.last_seen, now) }}
               </span>

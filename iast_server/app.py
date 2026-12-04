@@ -19,7 +19,7 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 from werkzeug.security import safe_join
 
 from . import __version__
-from .store import InvalidFinding, Store
+from .store import InvalidFinding, Store, policy_etag
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -81,7 +81,8 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
             return jsonify(error=f"at most {_MAX_BATCH} routes per request"), 400
         try:
             stored = store.ingest_routes(payload.get("service", ""), payload.get("framework", ""), payload["routes"],
-                                         language=payload.get("language"))
+                                         language=payload.get("language"), environment=payload.get("environment"),
+                                         release=payload.get("release"))
         except InvalidFinding as exc:
             return jsonify(error=str(exc)), 400
         return jsonify({"stored": stored})
@@ -138,7 +139,7 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
 
     @app.get("/api/findings")
     def list_findings():
-        filters = {k: request.args.get(k, "") for k in ("service", "severity", "rule", "kind", "status")}
+        filters = {k: request.args.get(k, "") for k in ("service", "severity", "rule", "kind", "status", "environment")}
         limit = request.args.get("limit", 500, type=int) or 500
         sort = request.args.get("sort", "severity")
         order = request.args.get("order", "")
@@ -206,7 +207,7 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
     @app.get("/api/export")
     def export_findings():
         fmt = (request.args.get("format") or "json").lower()
-        filters = {k: request.args.get(k, "") for k in ("service", "severity", "rule", "kind", "status")}
+        filters = {k: request.args.get(k, "") for k in ("service", "severity", "rule", "kind", "status", "environment")}
         services = [s for s in request.args.get("services", "").split(",") if s][:100]
         items = store.list(filters, q=request.args.get("q", "")[:200], limit=2000,
                            sort=request.args.get("sort", "severity"), order=request.args.get("order", ""),
@@ -231,7 +232,55 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
 
     @app.get("/api/summary")
     def summary():
-        return jsonify(store.summary(request.args.get("service", "")))
+        return jsonify(store.summary(request.args.get("service", ""),
+                                     environment=request.args.get("environment", "")))
+
+    @app.get("/api/policy")
+    def fetch_agent_policy():
+        """Effective live protection policy for polling agents, with ETag / 304 support."""
+        if token and not _has_token(request.headers.get("Authorization", ""), token):
+            return jsonify(error="missing or wrong token"), 401
+        service = request.args.get("service", "")
+        effective = store.get_policy(service, effective=True)
+        etag = policy_etag(effective)
+        if _etag_matches(request.headers.get("If-None-Match", ""), etag):
+            return Response("", status=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
+        resp = jsonify(effective)
+        resp.headers["ETag"] = etag
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+    @app.get("/api/policies")
+    def list_policies():
+        return jsonify(store.list_policies())
+
+    @app.get("/api/policy/<path:service>")
+    def get_policy_detail(service: str):
+        try:
+            return jsonify(store.get_policy_detail(service))
+        except InvalidFinding as exc:
+            return jsonify(error=str(exc)), 400
+
+    @app.put("/api/policy/<path:service>")
+    def update_policy(service: str):
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="send a policy JSON object"), 400
+        try:
+            detail = store.set_policy(service, body)
+        except InvalidFinding as exc:
+            return jsonify(error=str(exc)), 400
+        pulse.beat()
+        return jsonify(detail)
+
+    @app.delete("/api/policy/<path:service>")
+    def delete_policy(service: str):
+        try:
+            detail = store.delete_policy(service)
+        except InvalidFinding as exc:
+            return jsonify(error=str(exc)), 400
+        pulse.beat()
+        return jsonify(detail)
 
     @app.get("/api/activity")
     def activity():
@@ -333,6 +382,23 @@ def _has_token(header: str, token: str) -> bool:
     return scheme.lower() == "bearer" and hmac.compare_digest(value.strip().encode(), token.encode())
 
 
+def _etag_matches(header: str, etag: str) -> bool:
+    if not header:
+        return False
+    target = etag.strip()
+    if target.startswith("W/"):
+        target = target[2:].strip()
+    for part in header.split(","):
+        cand = part.strip()
+        if cand == "*":
+            return True
+        if cand.startswith("W/"):
+            cand = cand[2:].strip()
+        if cand == target:
+            return True
+    return False
+
+
 _SARIF_LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
 _SARIF_SCORE = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "3.0"}
 
@@ -370,7 +436,10 @@ def _to_sarif(findings: List[dict]) -> dict:
                 "region": {"startLine": max(1, int(f.get("line") or 1))},
             }}],
             "properties": {
-                "id": f.get("id"), "service": f.get("service"), "language": f.get("language"), "kind": f.get("kind"),
+                "id": f.get("id"), "service": f.get("service"), "language": f.get("language"),
+                **({"environment": f["environment"]} if f.get("environment") else {}),
+                **({"release": f["release"]} if f.get("release") else {}),
+                "kind": f.get("kind"),
                 "severity": sev, "status": f.get("status"), "cwe": cwe, "sink": f.get("sink"),
                 "sink_value": f.get("sink_value"), "source_origin": f.get("source_origin"),
                 "source_name": f.get("source_name"), "method": f.get("method"), "path": f.get("path"),
@@ -398,9 +467,9 @@ def _csv_cell(value) -> str:
 
 def _to_csv(findings: List[dict]) -> str:
     buf = io.StringIO()
-    columns = ("id", "service", "language", "status", "severity", "kind", "blocked", "rule", "cwe", "method", "path",
-               "source_origin", "source_name", "sink", "file", "line", "function", "occurrences",
-               "first_seen", "last_seen", "message")
+    columns = ("id", "service", "language", "environment", "release", "status", "severity", "kind", "blocked", "rule",
+               "cwe", "method", "path", "source_origin", "source_name", "sink", "file", "line", "function",
+               "occurrences", "first_seen", "last_seen", "message")
     writer = csv.writer(buf)
     writer.writerow(columns)
     for f in findings:
