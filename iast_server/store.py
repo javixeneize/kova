@@ -78,7 +78,8 @@ _TRIAGED = ("false_positive", "accepted")  # decisions that carry over to the sa
 #   9 -> findings and routes say which language the reporting agent is for (language)
 #  10 -> deployment environment/release tags on findings and routes, plus live runtime policies
 #  11 -> real-time webhooks and delivery history
-_VERSION = 11
+#  12 -> optional built-in dashboard authentication sessions
+_VERSION = 12
 _SEVERITY_ORDER = "CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END"
 _STATUS_ORDER = "CASE status WHEN 'open' THEN 0 WHEN 'fixed' THEN 1 WHEN 'accepted' THEN 2 ELSE 3 END"
 _FILTERS = ("service", "severity", "rule", "kind", "status", "environment")  # columns that can be filtered on
@@ -236,6 +237,15 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
     sent_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS webhook_deliveries_by_hook ON webhook_deliveries (webhook_id, id DESC);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    csrf_token TEXT NOT NULL,
+    cred_fp TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_by_expiry ON sessions (expires_at);
 """
 
 
@@ -1382,6 +1392,37 @@ class Store:
                 (int(webhook_id), max_rows),
             ).fetchall()
         return [_delivery_dict(r) for r in rows]
+
+    def create_session(self, token_hash: str, username: str, csrf_token: str,
+                       cred_fp: str, expires_at: float) -> None:
+        now_ts = time.time()
+        with self._write_tx() as conn:
+            conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now_ts,))
+            conn.execute(
+                """INSERT INTO sessions (token_hash, username, csrf_token, cred_fp, created_at, expires_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (token_hash, username, csrf_token, cred_fp, now_ts, float(expires_at)),
+            )
+            # Cap stored active sessions so SQLite stays bounded under repeated logins.
+            conn.execute(
+                """DELETE FROM sessions WHERE token_hash NOT IN (
+                       SELECT token_hash FROM sessions ORDER BY created_at DESC LIMIT 500
+                   )"""
+            )
+
+    def get_session(self, token_hash: str, now_ts: Optional[float] = None) -> Optional[dict]:
+        ts = time.time() if now_ts is None else now_ts
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT token_hash, username, csrf_token, cred_fp, created_at, expires_at "
+                "FROM sessions WHERE token_hash = ? AND expires_at > ?",
+                (token_hash, ts),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def delete_session(self, token_hash: str) -> bool:
+        with self._write_tx() as conn:
+            return conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,)).rowcount > 0
 
     def backlog(self, service: str = "", now: Optional[float] = None, window_key: str = "30d") -> dict:
         """Open vulnerabilities by severity at the end of each time bucket: the backlog, which stays

@@ -19,6 +19,7 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 from werkzeug.security import safe_join
 
 from . import __version__
+from .auth import COOKIE_NAME, CSRF_HEADER, DEFAULT_SESSION_TTL, DEFAULT_USERNAME, AuthManager
 from .store import InvalidFinding, Store, policy_etag
 from .webhooks import WEBHOOK_EVENTS, WEBHOOK_KINDS, WebhookDispatcher
 
@@ -32,18 +33,29 @@ _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
 
 def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_hosts: Iterable[str] = (),
                static_dir: str = STATIC_DIR, public_url: str = "",
-               allow_private_webhooks: bool = False, env_webhook: Optional[dict] = None) -> Flask:
+               allow_private_webhooks: bool = False, env_webhook: Optional[dict] = None,
+               auth_password: Optional[str] = None, auth_user: Optional[str] = None,
+               session_ttl: int = DEFAULT_SESSION_TTL, secure_cookie: Optional[bool] = None) -> Flask:
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
     store = Store(db_path)
     pulse = Pulse()
     webhooks = WebhookDispatcher(store, public_url=public_url, allow_private=allow_private_webhooks)
+    auth = AuthManager(
+        store,
+        password=auth_password,
+        username=auth_user or DEFAULT_USERNAME,
+        session_ttl=session_ttl,
+        secure_cookie=secure_cookie,
+        public_url=public_url,
+    )
     stream_slots = threading.BoundedSemaphore(_MAX_STREAMS)
     atexit.register(pulse.stop)
     atexit.register(webhooks.stop)
     app.extensions["iast_store"] = store
     app.extensions["iast_pulse"] = pulse
     app.extensions["iast_webhooks"] = webhooks
+    app.extensions["iast_auth"] = auth
     if env_webhook:
         store.upsert_env_webhook("default", env_webhook, allow_private=allow_private_webhooks)
     hosts = _LOCAL_HOSTS | {_hostname(h) for h in allowed_hosts if h.strip()}
@@ -53,6 +65,113 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
         # Other Host headers are refused, so a web page cannot reach the dashboard through DNS rebinding.
         if _hostname(request.host) not in hosts:
             abort(400, "unexpected Host header")
+
+    @app.before_request
+    def check_dashboard_auth():
+        if not auth.enabled:
+            return None
+        path = request.path
+        method = request.method.upper()
+        if not path.startswith("/api/"):
+            return None
+        if path in ("/api/auth/status", "/api/auth/login"):
+            return None
+        # Agent endpoints stay independently authenticated by --token (Bearer) and never require a login cookie.
+        if method == "POST" and path in ("/api/findings", "/api/routes", "/api/hits"):
+            return None
+        if method in ("GET", "HEAD") and path == "/api/policy":
+            return None
+        session = auth.current_session(request.cookies.get(COOKIE_NAME))
+        if session is None:
+            resp = jsonify(error="authentication required", auth_required=True)
+            resp.status_code = 401
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+        if method in ("POST", "PUT", "PATCH", "DELETE"):
+            if not auth.verify_csrf(session, request.headers.get(CSRF_HEADER)):
+                resp = jsonify(error="missing or invalid CSRF token")
+                resp.status_code = 403
+                resp.headers["Cache-Control"] = "no-store"
+                return resp
+        return None
+
+    @app.get("/api/auth/status")
+    def auth_status():
+        if not auth.enabled:
+            resp = jsonify(auth_enabled=False, authenticated=True, username=None, csrf_token=None)
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+        session = auth.current_session(request.cookies.get(COOKIE_NAME))
+        if session is not None:
+            resp = jsonify(
+                auth_enabled=True,
+                authenticated=True,
+                username=session["username"],
+                csrf_token=session["csrf_token"],
+            )
+        else:
+            resp = jsonify(auth_enabled=True, authenticated=False, username=None, csrf_token=None)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.post("/api/auth/login")
+    def auth_login():
+        if not auth.enabled:
+            resp = jsonify(auth_enabled=False, authenticated=True, username=None, csrf_token=None)
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="send {username, password} as JSON"), 400
+        username = body.get("username") if isinstance(body.get("username"), str) else ""
+        password = body.get("password") if isinstance(body.get("password"), str) else ""
+        client_ip = request.remote_addr or "unknown"
+        session, retry_after = auth.login(username, password, client_ip)
+        if retry_after is not None:
+            resp = jsonify(
+                error=f"too many failed login attempts; try again in {retry_after} seconds",
+                retry_after=retry_after,
+            )
+            resp.status_code = 429
+            resp.headers["Retry-After"] = str(retry_after)
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+        if session is None:
+            resp = jsonify(error="invalid username or password")
+            resp.status_code = 401
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+        resp = jsonify(
+            auth_enabled=True,
+            authenticated=True,
+            username=session["username"],
+            csrf_token=session["csrf_token"],
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        resp.set_cookie(
+            COOKIE_NAME,
+            session["raw_token"],
+            max_age=auth.session_ttl,
+            httponly=True,
+            samesite="Lax",
+            secure=auth.should_set_secure_cookie(request),
+            path="/",
+        )
+        return resp
+
+    @app.post("/api/auth/logout")
+    def auth_logout():
+        auth.logout(request.cookies.get(COOKIE_NAME))
+        resp = jsonify(auth_enabled=auth.enabled, authenticated=False)
+        resp.headers["Cache-Control"] = "no-store"
+        resp.delete_cookie(
+            COOKIE_NAME,
+            path="/",
+            httponly=True,
+            samesite="Lax",
+            secure=auth.should_set_secure_cookie(request),
+        )
+        return resp
 
     @app.after_request
     def security_headers(response):

@@ -1,13 +1,54 @@
+let csrfToken = ''
+let unauthorizedHandler = null
+
+export function setCsrfToken(token) {
+  csrfToken = token || ''
+}
+
+export function onUnauthorized(handler) {
+  unauthorizedHandler = typeof handler === 'function' ? handler : null
+}
+
 async function request(path, options = {}) {
+  const method = (options.method || 'GET').toUpperCase()
+  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) }
+  if (csrfToken && method !== 'GET' && method !== 'HEAD') {
+    headers['X-Kova-CSRF'] = csrfToken
+  }
   const response = await fetch(path, {
+    credentials: 'same-origin',
     ...options,
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    headers,
   })
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    throw new Error(body?.error || `${response.status} ${response.statusText}`)
+    if (response.status === 401 && body?.auth_required && unauthorizedHandler) {
+      unauthorizedHandler()
+    }
+    const err = new Error(body?.error || `${response.status} ${response.statusText}`)
+    err.status = response.status
+    err.retryAfter = body?.retry_after ?? null
+    throw err
   }
   return response.json()
+}
+
+export function getAuthStatus() {
+  return request('/api/auth/status')
+}
+
+export function login(username, password) {
+  return request('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  })
+}
+
+export function logout() {
+  return request('/api/auth/logout', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
 }
 
 function withService(path, service) {

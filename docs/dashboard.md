@@ -59,6 +59,11 @@ docker compose --profile demo up
 | `--webhook-min-severity` | `IAST_SERVER_WEBHOOK_MIN_SEVERITY`, else `high` | Minimum severity for the seeded webhook (`critical`, `high`, `medium`, `low`) |
 | `--webhook-events` | `IAST_SERVER_WEBHOOK_EVENTS`, else `finding.new,attack.exploited` | Comma-separated triggers for the seeded webhook (`finding.new`, `attack.exploited`, `attack.blocked`) |
 | `--allow-private-webhooks` | `IAST_SERVER_ALLOW_PRIVATE_WEBHOOKS=1` | Opt in to sending webhooks to loopback or private-network URLs (disabled by default for SSRF protection) |
+| `--password` | `IAST_SERVER_PASSWORD` | Enable built-in dashboard login (accepts plaintext or a `pbkdf2:sha256:...` hash from `--hash-password`) |
+| `--user` | `IAST_SERVER_USER`, else `admin` | Dashboard login username when `--password` is configured |
+| `--session-ttl` | `IAST_SERVER_SESSION_TTL`, else `43200` | Dashboard login session lifetime in seconds (`300`–`2592000`, default 12 hours) |
+| `--secure-cookie` | `IAST_SERVER_SECURE_COOKIE=1` | Always set `Secure` on session cookies (auto-enabled on HTTPS / `X-Forwarded-Proto: https`) |
+| `--hash-password` | *(CLI helper)* | Prompt for a password, print a PBKDF2-SHA256 hash usable in `IAST_SERVER_PASSWORD`, and exit |
 
 Agents point at it with `--collector http://<host>:<port>` (and `--token` when configured). See
 [agent.md](agent.md).
@@ -71,13 +76,17 @@ local-only settings:
 
 - **DNS rebinding protection**: binds to `127.0.0.1` and accepts only `localhost` / `127.0.0.1` /
   `[::1]` `Host` headers by default. For a shared server, pass `--host 0.0.0.0 --allowed-host kova.example.internal`.
-- **Agent token vs. dashboard access**: `--token` authenticates agent `POST` ingestion
-  (`/api/findings`, `/api/routes`, `/api/hits`). The dashboard UI and its read/triage endpoints have no
-  built-in login yet — when listening on a non-local address, put `kova-server` behind your SSO or
-  authenticating reverse proxy (the server logs a reminder at startup).
-- **CSRF & XSS defenses**: state-changing API endpoints require JSON (`Content-Type: application/json`),
-  the dashboard never renders finding data with `v-html`, CSV exports escape spreadsheet formulas, and
-  responses ship with a strict `Content-Security-Policy`.
+- **Agent token vs. built-in dashboard login**: `--token` authenticates agent telemetry
+  (`POST /api/findings`, `POST /api/routes`, `POST /api/hits`, `GET /api/policy`). To protect the
+  dashboard UI and its read/triage/policy/webhook endpoints when exposed outside `localhost`, either
+  set `--password` / `IAST_SERVER_PASSWORD` (built-in login with `HttpOnly`/`SameSite=Lax` cookies,
+  per-session `X-Kova-CSRF` tokens, SHA-256 hashed SQLite sessions, PBKDF2-SHA256 hash support via
+  `kova-server --hash-password`, and `429` brute-force rate limiting) **or** place `kova-server`
+  behind your SSO / authenticating reverse proxy.
+- **CSRF & XSS defenses**: state-changing API endpoints require JSON (`Content-Type: application/json`)
+  plus `X-Kova-CSRF` when dashboard login is enabled, the dashboard never renders finding data with
+  `v-html`, CSV exports escape spreadsheet formulas, and responses ship with a strict
+  `Content-Security-Policy`.
 - **SSE stream limits**: `/api/stream` caps concurrent open streams (default `64`, returning HTTP `503`
   when full) and sets `X-Accel-Buffering: no`.
 
@@ -287,6 +296,9 @@ The three agent routes are a protocol of their own, for agents in any language: 
 | `GET /api/stream` | Server-sent events (`reports` batches; supports `Last-Event-ID`; returns `503` if max streams reached) |
 | `GET /api/export` | Export `format=sarif`, `csv`, or `json` with the same filters as `GET /api/findings` |
 | `DELETE /api/services/<name>` | Permanently delete all findings, routes, notes, and events for one app |
+| `GET /api/auth/status` | Check whether dashboard login is enabled, active session state, and current `csrf_token` |
+| `POST /api/auth/login` | Authenticate with `{username, password}`, setting the `HttpOnly` `kova_session` cookie (`429` on brute force) |
+| `POST /api/auth/logout` | Revoke the active session in SQLite and clear the `kova_session` cookie |
 
 Common HTTP error codes: `400` invalid payload or parameter · `401` missing/invalid bearer token ·
 `403` disallowed `Host` header · `404` unknown finding/note · `503` too many concurrent SSE streams.

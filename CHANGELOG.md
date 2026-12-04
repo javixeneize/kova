@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Optional built-in dashboard authentication (`IAST_SERVER_PASSWORD` / `--password`)**:
+  - Disabled by default for zero-friction local dev; when enabled, protects all dashboard read, triage, policy, webhook, export, and SSE stream endpoints while keeping agent endpoints (`POST /api/findings`, `POST /api/routes`, `POST /api/hits`, `GET /api/policy`) independently authenticated via `--token`.
+  - Opaque 256-bit session tokens stored only as SHA-256 hashes in SQLite (schema v12) with instant server-side revocation on logout and automatic invalidation on password rotation, `HttpOnly`/`SameSite=Lax` cookies (auto-`Secure` behind HTTPS), per-session `X-Kova-CSRF` tokens, `pbkdf2:sha256` hash support (`kova-server --hash-password`), sliding-window `429` brute-force rate limiting, and a frosted-glass **Sign in** screen + **Sign out** control in the dashboard.
 - **Real-time webhooks in `kova-server` & Dashboard Alerts UI**:
   - Native **Slack** (Block Kit), **Discord** (Embeds), **Microsoft Teams** (Adaptive Cards v1.4), and **Generic JSON** webhooks signed with **HMAC-SHA256** (`X-Kova-Signature-256`, `X-Kova-Event`, `X-Kova-Delivery`, `X-Kova-Timestamp`; schema in `spec/protocol/webhook.schema.json`).
   - Trigger filtering (`finding.new`, `attack.exploited`, `attack.blocked`), minimum severity (`critical`/`high`/`medium`/`low`), app & environment (`IAST_ENV`) scoping, per-finding anti-spam cooldowns, async non-blocking delivery queue with 5xx retry, delivery history log, and live **Test** ping from the new Dashboard **Alerts** tab.
