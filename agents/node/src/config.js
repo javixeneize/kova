@@ -7,6 +7,8 @@ const MODES = new Set(['report', 'block']);
 const DEFAULT_FLUSH_TIMEOUT_MS = 1500;
 const MIN_FLUSH_TIMEOUT_MS = 50;
 const MAX_FLUSH_TIMEOUT_MS = 10000;
+const DEFAULT_POLICY_POLL_SECONDS = 30;
+const MAX_POLICY_POLL_SECONDS = 3600;
 
 function detectServerlessPlatform(env = process.env) {
   const source = env || process.env;
@@ -51,6 +53,12 @@ function clampFlushTimeout(value) {
   return Math.max(MIN_FLUSH_TIMEOUT_MS, Math.min(MAX_FLUSH_TIMEOUT_MS, resolved));
 }
 
+function clampPollSeconds(value) {
+  const n = Number.parseInt(value, 10);
+  if (Number.isNaN(n) || n <= 0) return 0;
+  return Math.min(MAX_POLICY_POLL_SECONDS, n);
+}
+
 function parseFlag(name, fallback, env = process.env) {
   const raw = env[name];
   if (raw === undefined || !String(raw).trim()) {
@@ -81,6 +89,83 @@ function parseList(raw) {
   return new Set();
 }
 
+function parseRuleSet(raw) {
+  const items = parseList(raw);
+  const out = new Set();
+  for (const item of items) {
+    const lowered = item.toLowerCase();
+    if (lowered) out.add(lowered);
+  }
+  return out;
+}
+
+function parsePathList(raw) {
+  let items = [];
+  if (raw instanceof Set || Array.isArray(raw)) {
+    items = [...raw];
+  } else if (typeof raw === 'string') {
+    items = raw.split(',');
+  }
+  const out = [];
+  const seen = new Set();
+  for (const item of items) {
+    let pat = String(item || '').trim();
+    if (!pat) continue;
+    if (!pat.startsWith('/') && !pat.startsWith('*')) {
+      pat = `/${pat}`;
+    }
+    if (!seen.has(pat)) {
+      seen.add(pat);
+      out.push(pat);
+    }
+  }
+  return out;
+}
+
+function cleanEnvTag(raw) {
+  const text = String(raw || '').trim().toLowerCase();
+  if (!text) return '';
+  return text.replace(/[^a-z0-9._-]/g, '').slice(0, 40);
+}
+
+function cleanReleaseTag(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  return text.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 80);
+}
+
+/**
+ * Linear-time wildcard ('*') glob match without regex backtracking (ReDoS-safe).
+ */
+function globMatch(pattern, text) {
+  let p = 0;
+  let t = 0;
+  let star = -1;
+  let match = 0;
+  const plen = pattern.length;
+  const tlen = text.length;
+  while (t < tlen) {
+    if (p < plen && pattern.charCodeAt(p) === text.charCodeAt(t)) {
+      p += 1;
+      t += 1;
+    } else if (p < plen && pattern.charCodeAt(p) === 42 /* '*' */) {
+      star = p;
+      match = t;
+      p += 1;
+    } else if (star !== -1) {
+      p = star + 1;
+      match += 1;
+      t = match;
+    } else {
+      return false;
+    }
+  }
+  while (p < plen && pattern.charCodeAt(p) === 42) {
+    p += 1;
+  }
+  return p === plen;
+}
+
 const KNOWN_KEYS = new Set([
   'enabled',
   'mode',
@@ -92,6 +177,12 @@ const KNOWN_KEYS = new Set([
   'collector',
   'token',
   'disabled',
+  'blockRules',
+  'unblockRules',
+  'excludePaths',
+  'environment',
+  'release',
+  'policyPollSeconds',
   'appPackages',
   'flushOnRequest',
   'flushTimeoutMs',
@@ -111,12 +202,96 @@ class Config {
     this.launched = Boolean(opts.launched);
     this.collector = String(opts.collector || '').trim();
     this.token = String(opts.token || '').trim();
-    this.disabled = parseList(opts.disabled);
+    this.disabled = parseRuleSet(opts.disabled);
+    this.blockRules = parseRuleSet(opts.blockRules);
+    this.unblockRules = parseRuleSet(opts.unblockRules);
+    this.excludePaths = parsePathList(opts.excludePaths);
+    this.environment = cleanEnvTag(opts.environment);
+    this.release = cleanReleaseTag(opts.release);
+    this.policyPollSeconds = clampPollSeconds(
+      opts.policyPollSeconds !== undefined ? opts.policyPollSeconds : DEFAULT_POLICY_POLL_SECONDS
+    );
     this.appPackages = parseList(opts.appPackages);
     this.flushOnRequest = Boolean(opts.flushOnRequest);
     this.flushTimeoutMs = clampFlushTimeout(
       opts.flushTimeoutMs !== undefined ? opts.flushTimeoutMs : DEFAULT_FLUSH_TIMEOUT_MS
     );
+  }
+
+  /**
+   * True when a finding must be blocked. In block mode, ALL blockable exploit rules are blocked
+   * by default unless listed in `unblockRules` (or narrowed by a non-empty `blockRules` allowlist).
+   */
+  shouldBlock(ruleName, kind, blockable = true) {
+    if (!blockable || kind !== 'exploit') return false;
+    if (this.mode !== 'block') return false;
+    const name = String(ruleName || '').trim().toLowerCase();
+    if (!name || this.disabled.has(name) || this.unblockRules.has(name)) return false;
+    if (this.blockRules.size > 0) return this.blockRules.has(name);
+    return true;
+  }
+
+  isPathExcluded(reqPath) {
+    if (!this.excludePaths || this.excludePaths.length === 0) return false;
+    const raw = String(reqPath || '/');
+    const q = raw.indexOf('?');
+    const clean = (q >= 0 ? raw.slice(0, q) : raw) || '/';
+    for (const pat of this.excludePaths) {
+      if (globMatch(pat, clean)) return true;
+    }
+    return false;
+  }
+
+  shouldInspectPath(reqPath) {
+    return this.enabled && !this.isPathExcluded(reqPath);
+  }
+
+  /**
+   * Overlay non-null live policy fields onto this (baseline) Config.
+   */
+  withPolicy(policy) {
+    if (!policy || typeof policy !== 'object') return this;
+    const next = {
+      enabled: this.enabled,
+      mode: this.mode,
+      output: this.output,
+      service: this.service,
+      minLength: this.minLength,
+      quiet: this.quiet,
+      launched: this.launched,
+      collector: this.collector,
+      token: this.token,
+      disabled: this.disabled,
+      blockRules: this.blockRules,
+      unblockRules: this.unblockRules,
+      excludePaths: this.excludePaths,
+      environment: this.environment,
+      release: this.release,
+      policyPollSeconds: this.policyPollSeconds,
+      appPackages: this.appPackages,
+      flushOnRequest: this.flushOnRequest,
+      flushTimeoutMs: this.flushTimeoutMs,
+    };
+    if (typeof policy.enabled === 'boolean') {
+      next.enabled = policy.enabled;
+    }
+    if (typeof policy.mode === 'string') {
+      const m = policy.mode.trim().toLowerCase();
+      if (MODES.has(m)) next.mode = m;
+    }
+    if (policy.block_rules !== null && policy.block_rules !== undefined) {
+      next.blockRules = parseRuleSet(policy.block_rules);
+    }
+    if (policy.unblock_rules !== null && policy.unblock_rules !== undefined) {
+      next.unblockRules = parseRuleSet(policy.unblock_rules);
+    }
+    if (policy.disabled_rules !== null && policy.disabled_rules !== undefined) {
+      next.disabled = parseRuleSet(policy.disabled_rules);
+    }
+    if (policy.exclude_paths !== null && policy.exclude_paths !== undefined) {
+      next.excludePaths = parsePathList(policy.exclude_paths);
+    }
+    return new Config(next);
   }
 
   static fromEnv(overrides = {}, env = process.env) {
@@ -131,6 +306,7 @@ class Config {
       : 'iast-findings.jsonl';
     const rawOutput = String(env.IAST_OUTPUT || '').trim() || defaultOutput;
     const rawService = String(env.IAST_SERVICE || '').trim() || serverlessServiceName(env);
+    const defaultPoll = serverless ? 0 : DEFAULT_POLICY_POLL_SECONDS;
     return new Config({
       enabled: parseFlag('IAST_ENABLED', true, env),
       mode: env.IAST_MODE || 'report',
@@ -142,6 +318,12 @@ class Config {
       collector: env.IAST_COLLECTOR || '',
       token: env.IAST_TOKEN || '',
       disabled: env.IAST_DISABLE || '',
+      blockRules: env.IAST_BLOCK_RULES || '',
+      unblockRules: env.IAST_UNBLOCK_RULES || '',
+      excludePaths: env.IAST_EXCLUDE_PATHS || '',
+      environment: env.IAST_ENV || '',
+      release: env.IAST_RELEASE || '',
+      policyPollSeconds: parseNumber('IAST_POLICY_POLL_SECONDS', defaultPoll, env),
       appPackages: env.IAST_APP_PACKAGES || '',
       flushOnRequest: parseFlag('IAST_FLUSH_ON_REQUEST', serverless, env),
       flushTimeoutMs: parseNumber('IAST_FLUSH_TIMEOUT_MS', DEFAULT_FLUSH_TIMEOUT_MS, env),
@@ -156,7 +338,10 @@ module.exports = {
   DEFAULT_FLUSH_TIMEOUT_MS,
   MIN_FLUSH_TIMEOUT_MS,
   MAX_FLUSH_TIMEOUT_MS,
+  DEFAULT_POLICY_POLL_SECONDS,
+  MAX_POLICY_POLL_SECONDS,
   detectServerlessPlatform,
   isServerless,
   serverlessServiceName,
+  globMatch,
 };

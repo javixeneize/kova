@@ -5,6 +5,7 @@ import io.kova.agent.context.RequestContext;
 import io.kova.agent.context.Source;
 import io.kova.agent.scrub.SecretScrubber;
 import io.kova.agent.telemetry.FindingReporter;
+import io.kova.agent.telemetry.PolicyPoller;
 import io.kova.agent.telemetry.RouteCoverage;
 import io.kova.agent.telemetry.SarifWriter;
 import io.kova.agent.telemetry.TelemetrySender;
@@ -19,7 +20,8 @@ import java.util.function.Function;
  * Central runtime engine coordinating configuration, finding emission, RASP blocking, and shutdown.
  */
 public final class RuntimeEngine {
-    private static volatile Config currentConfig = Config.fromEnv();
+    private static volatile Config baseConfig = Config.fromEnv();
+    private static volatile Config currentConfig = baseConfig;
     private static final AtomicBoolean INSTALLED = new AtomicBoolean(false);
     private static final AtomicBoolean SHUTDOWN_REGISTERED = new AtomicBoolean(false);
 
@@ -30,16 +32,48 @@ public final class RuntimeEngine {
     }
 
     public static void setConfig(Config cfg) {
-        currentConfig = cfg == null ? Config.fromEnv() : cfg;
+        Config resolved = cfg == null ? Config.fromEnv() : cfg;
+        baseConfig = resolved;
+        currentConfig = resolved;
         Log.setDebug(currentConfig.debug);
         int senderTimeout = currentConfig.flushOnRequest
                 ? Math.min(5000, currentConfig.flushTimeoutMs)
                 : 5000;
-        TelemetrySender.configure(currentConfig.collector, currentConfig.token, senderTimeout);
+        TelemetrySender.configure(
+                currentConfig.collector,
+                currentConfig.token,
+                senderTimeout,
+                currentConfig.environment,
+                currentConfig.release);
         RouteCoverage.configure(
                 RuntimeEngine::serviceName,
                 () -> !currentConfig.collector.isEmpty(),
                 () -> currentConfig.flushOnRequest);
+        PolicyPoller.configure(
+                currentConfig.collector,
+                currentConfig.token,
+                serviceName(),
+                currentConfig.policyPollSeconds,
+                RuntimeEngine::applyPolicy);
+    }
+
+    public static Config applyPolicy(Map<String, Object> policyData) {
+        Config base = baseConfig;
+        if (base == null) {
+            base = Config.fromEnv();
+            baseConfig = base;
+        }
+        Config next = base.withPolicy(policyData);
+        currentConfig = next;
+        return next;
+    }
+
+    public static boolean syncPolicy() {
+        return PolicyPoller.syncOnce();
+    }
+
+    public static boolean syncPolicy(int timeoutMs) {
+        return PolicyPoller.syncOnce(timeoutMs);
     }
 
     public static boolean isInstalled() {
@@ -143,7 +177,7 @@ public final class RuntimeEngine {
                                            Map<String, Object> explicitLocation,
                                            boolean blockable, boolean redact, boolean repeat) {
         Config cfg = currentConfig;
-        if (cfg.disabled.contains(ruleName)) {
+        if (!cfg.enabled || cfg.disabled.contains(ruleName)) {
             return null;
         }
         Rules.Rule known = Rules.ALL.get(ruleName);
@@ -168,7 +202,7 @@ public final class RuntimeEngine {
         reqMap.put("path", ctx != null ? ctx.getPath() : "/");
         reqMap.put("framework", ctx != null ? ctx.getFramework() : "servlet");
 
-        boolean blocked = blockable && "block".equals(cfg.mode) && "exploit".equals(kind);
+        boolean blocked = cfg.shouldBlock(ruleName, kind, blockable);
 
         Map<String, Object> finding = new LinkedHashMap<>();
         finding.put("rule", ruleName);
@@ -186,6 +220,12 @@ public final class RuntimeEngine {
         finding.put("service", serviceName());
         finding.put("mode", cfg.mode);
         finding.put("blocked", blocked);
+        if (!cfg.environment.isEmpty()) {
+            finding.put("environment", cfg.environment);
+        }
+        if (!cfg.release.isEmpty()) {
+            finding.put("release", cfg.release);
+        }
         finding.putAll(Identity.fields());
 
         FindingReporter.record(finding, cfg.output, cfg.quiet, cfg.appPackages, explicitLocation, repeat);
@@ -215,6 +255,7 @@ public final class RuntimeEngine {
     }
 
     public static void reset() {
+        PolicyPoller.reset();
         FindingReporter.reset();
         RouteCoverage.reset();
         TelemetrySender.reset();

@@ -31,6 +31,11 @@ public final class ServletSupport {
 
     private ServletSupport() {}
 
+    public static boolean shouldInspectRequest(Object httpReq) {
+        String uri = invokeString(httpReq, "getRequestURI", "/");
+        return RuntimeEngine.config().shouldInspectPath(uri);
+    }
+
     public static RequestContext buildContext(Object httpReq, String framework) {
         String method = invokeString(httpReq, "getMethod", "GET");
         String uri = invokeString(httpReq, "getRequestURI", "/");

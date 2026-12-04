@@ -358,7 +358,7 @@ function wrapHandler(handler) {
       return handler.apply(this, arguments);
     }
     const parsed = parseEvent(event);
-    if (!parsed) {
+    if (!parsed || !agent.config().shouldInspectPath(parsed.rawPath)) {
       return handler.apply(this, arguments);
     }
 

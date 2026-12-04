@@ -21,6 +21,11 @@ function printHelp() {
       `  --service NAME            app name in findings\n` +
       `  --collector URL           URL of kova-server, e.g. http://localhost:8800\n` +
       `  --token TOKEN             Bearer token for the collector\n` +
+      `  --env NAME                deployment environment tag (e.g. production, staging, ci)\n` +
+      `  --release TAG             deployed version or commit SHA (e.g. v1.4.2)\n` +
+      `  --block-rules LIST        comma-separated allowlist of rules to block\n` +
+      `  --unblock-rules LIST      comma-separated rules removed from blocking (still reported)\n` +
+      `  --exclude-paths LIST      comma-separated path globs to skip (e.g. /health,/static/*)\n` +
       `  --fail-on LEVEL           exit 1 if a finding is >= critical|high|medium|low\n` +
       `  --append                  keep findings from earlier runs\n` +
       `  -h, --help                show this help message\n\n` +
@@ -38,6 +43,11 @@ function parseArgs(argv, env = process.env) {
     service: env.IAST_SERVICE || '',
     collector: env.IAST_COLLECTOR || '',
     token: env.IAST_TOKEN || '',
+    environment: env.IAST_ENV || '',
+    release: env.IAST_RELEASE || '',
+    blockRules: env.IAST_BLOCK_RULES || '',
+    unblockRules: env.IAST_UNBLOCK_RULES || '',
+    excludePaths: env.IAST_EXCLUDE_PATHS || '',
     failOn: '',
     append: false,
     help: false,
@@ -98,6 +108,21 @@ function parseArgs(argv, env = process.env) {
       case '--token':
         opts.token = nextVal();
         break;
+      case '--env':
+        opts.environment = nextVal();
+        break;
+      case '--release':
+        opts.release = nextVal();
+        break;
+      case '--block-rules':
+        opts.blockRules = nextVal();
+        break;
+      case '--unblock-rules':
+        opts.unblockRules = nextVal();
+        break;
+      case '--exclude-paths':
+        opts.excludePaths = nextVal();
+        break;
       case '--fail-on':
         opts.failOn = nextVal().toLowerCase();
         if (!SEVERITY_ORDER.includes(opts.failOn)) {
@@ -130,6 +155,11 @@ function buildChildEnv(opts, baseEnv = process.env) {
   if (opts.service) env.IAST_SERVICE = opts.service;
   if (opts.collector) env.IAST_COLLECTOR = opts.collector;
   if (opts.token) env.IAST_TOKEN = opts.token;
+  if (opts.environment) env.IAST_ENV = opts.environment;
+  if (opts.release) env.IAST_RELEASE = opts.release;
+  if (opts.blockRules) env.IAST_BLOCK_RULES = opts.blockRules;
+  if (opts.unblockRules) env.IAST_UNBLOCK_RULES = opts.unblockRules;
+  if (opts.excludePaths) env.IAST_EXCLUDE_PATHS = opts.excludePaths;
   return { env, output };
 }
 
