@@ -1,6 +1,7 @@
 'use strict';
 
 const agent = require('./agent');
+const cbom = require('./cbom');
 const { Config, detectServerlessPlatform, globMatch, isServerless, serverlessServiceName } = require('./config');
 const context = require('./context');
 const coverage = require('./coverage');
@@ -33,8 +34,11 @@ module.exports = {
   emit: agent.emit,
   guarded: agent.guarded,
   flush: agent.flush,
+  writeCbom: cbom.writeCbom,
+  cbomSnapshot: cbom.snapshot,
   wrapLambda: frameworks.lambda.wrapHandler,
   Config,
+  cbom,
   globMatch,
   detectServerlessPlatform,
   isServerless,

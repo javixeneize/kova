@@ -44,6 +44,7 @@ public final class TelemetrySender {
     private static volatile String release = "";
     private static volatile int requestTimeoutMs = TIMEOUT_MS;
     private static volatile boolean hitsUnsupported = false;
+    private static volatile boolean cryptoUnsupported = false;
 
     private static final BlockingQueue<Map<String, Object>> QUEUE = new LinkedBlockingQueue<>(MAX_QUEUE);
     private static final AtomicInteger PENDING_FINDINGS = new AtomicInteger(0);
@@ -99,6 +100,7 @@ public final class TelemetrySender {
     public static void configure(String collector, String authToken, int reqTimeoutMs,
                                  String envTag, String releaseTag) {
         hitsUnsupported = false;
+        cryptoUnsupported = false;
         requestTimeoutMs = Math.max(50, Math.min(TIMEOUT_MS, reqTimeoutMs));
         if (collector != null && !collector.trim().isEmpty()) {
             try {
@@ -246,6 +248,32 @@ public final class TelemetrySender {
         }
     }
 
+    public static void postCrypto(String service, List<Map<String, Object>> assets, int timeoutMs) throws IOException {
+        String target = baseUrl;
+        if (target == null || assets == null || assets.isEmpty() || cryptoUnsupported) return;
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("service", service);
+        payload.put("language", Identity.LANGUAGE);
+        String env = environment;
+        if (env != null && !env.isEmpty()) {
+            payload.put("environment", env);
+        }
+        String rel = release;
+        if (rel != null && !rel.isEmpty()) {
+            payload.put("release", rel);
+        }
+        payload.put("assets", assets);
+        try {
+            postJson(target + "/api/crypto", payload, token, timeoutMs);
+        } catch (HttpStatusException e) {
+            if (e.statusCode == 404) {
+                cryptoUnsupported = true;
+                return;
+            }
+            throw e;
+        }
+    }
+
     public static String postJson(String targetUrl, Object payload, String overrideToken) throws IOException {
         return postJson(targetUrl, payload, overrideToken, requestTimeoutMs);
     }
@@ -378,6 +406,7 @@ public final class TelemetrySender {
         release = "";
         requestTimeoutMs = TIMEOUT_MS;
         hitsUnsupported = false;
+        cryptoUnsupported = false;
         QUEUE.clear();
         PENDING_FINDINGS.set(0);
         synchronized (IDLE_LOCK) {

@@ -186,6 +186,8 @@ const KNOWN_KEYS = new Set([
   'appPackages',
   'flushOnRequest',
   'flushTimeoutMs',
+  'cbomEnabled',
+  'cbomOutput',
 ]);
 
 class Config {
@@ -216,6 +218,9 @@ class Config {
     this.flushTimeoutMs = clampFlushTimeout(
       opts.flushTimeoutMs !== undefined ? opts.flushTimeoutMs : DEFAULT_FLUSH_TIMEOUT_MS
     );
+    this.cbomEnabled = opts.cbomEnabled !== undefined ? Boolean(opts.cbomEnabled) : true;
+    const rawCbom = String(opts.cbomOutput || '').trim();
+    this.cbomOutput = !rawCbom || rawCbom === '/dev/null' ? rawCbom : path.resolve(rawCbom);
   }
 
   /**
@@ -271,6 +276,8 @@ class Config {
       appPackages: this.appPackages,
       flushOnRequest: this.flushOnRequest,
       flushTimeoutMs: this.flushTimeoutMs,
+      cbomEnabled: this.cbomEnabled,
+      cbomOutput: this.cbomOutput,
     };
     if (typeof policy.enabled === 'boolean') {
       next.enabled = policy.enabled;
@@ -327,6 +334,8 @@ class Config {
       appPackages: env.IAST_APP_PACKAGES || '',
       flushOnRequest: parseFlag('IAST_FLUSH_ON_REQUEST', serverless, env),
       flushTimeoutMs: parseNumber('IAST_FLUSH_TIMEOUT_MS', DEFAULT_FLUSH_TIMEOUT_MS, env),
+      cbomEnabled: parseFlag('IAST_CBOM', true, env),
+      cbomOutput: env.IAST_CBOM_OUTPUT || '',
       ...overrides,
     });
   }

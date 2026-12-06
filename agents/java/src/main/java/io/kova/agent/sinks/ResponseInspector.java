@@ -7,6 +7,7 @@ import io.kova.agent.context.RequestContext;
 import io.kova.agent.context.Source;
 import io.kova.agent.detection.ApiSecurityDetector;
 import io.kova.agent.detection.UrlDetector;
+import io.kova.agent.telemetry.CbomRegistry;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -242,6 +243,10 @@ public final class ResponseInspector {
             }
         }
         for (Source s : candidates) {
+            String jwtAlg = ApiSecurityDetector.extractJwtAlgorithm(s.value);
+            if (jwtAlg != null) {
+                CbomRegistry.recordJwt(jwtAlg, location);
+            }
             ApiSecurityDetector.Verdict verdict = ApiSecurityDetector.classifyJwt(s.value, status);
             if (verdict == null) continue;
             boolean exploit = "exploit".equals(verdict.kind);

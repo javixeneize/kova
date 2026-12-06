@@ -3,12 +3,16 @@ package io.kova.agent.sinks;
 import io.kova.agent.RuntimeEngine;
 import io.kova.agent.context.RequestContext;
 import io.kova.agent.detection.SqlDetector;
+import io.kova.agent.telemetry.CbomRegistry;
 
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSocket;
 import java.io.File;
 import java.io.ObjectStreamClass;
 import java.net.URI;
 import java.net.URL;
 import java.nio.file.Path;
+import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.util.HashSet;
 import java.util.List;
@@ -112,7 +116,51 @@ public final class SinkBridge {
     public static void onMessageDigest(Object mdObj, byte[] input) {
         if (mdObj instanceof MessageDigest && input != null && input.length > 0) {
             String alg = ((MessageDigest) mdObj).getAlgorithm();
+            CbomRegistry.recordMessageDigest(alg);
             RuntimeEngine.guarded(ctx -> SinkAnalyzer.analyzeHash(ctx, input, alg, "java.security.MessageDigest(" + alg + ")"));
+        }
+    }
+
+    public static void onMessageDigestGetInstance(String alg) {
+        CbomRegistry.recordMessageDigest(alg);
+    }
+
+    public static void onCipherGetInstance(String transformation) {
+        CbomRegistry.recordCipher(transformation);
+    }
+
+    public static void onMacGetInstance(String alg) {
+        CbomRegistry.recordMac(alg);
+    }
+
+    public static void onSignatureGetInstance(String alg) {
+        CbomRegistry.recordSignature(alg);
+    }
+
+    public static void onSecretKeyFactoryGetInstance(String alg) {
+        CbomRegistry.recordSecretKeyFactory(alg);
+    }
+
+    public static void onKeyPairGeneratorInit(Object kpgObj, int keySize) {
+        if (kpgObj instanceof KeyPairGenerator) {
+            CbomRegistry.recordKeyPairGenerator(((KeyPairGenerator) kpgObj).getAlgorithm(), keySize);
+        }
+    }
+
+    public static void onTlsHandshake(Object sockObj) {
+        if (sockObj instanceof SSLSocket) {
+            try {
+                SSLSession session = ((SSLSocket) sockObj).getSession();
+                if (session != null && session.isValid()) {
+                    CbomRegistry.recordTlsSession(
+                            session.getProtocol(),
+                            session.getCipherSuite(),
+                            session.getPeerHost(),
+                            session.getPeerPort());
+                }
+            } catch (Throwable ignored) {
+                // Fail open
+            }
         }
     }
 }

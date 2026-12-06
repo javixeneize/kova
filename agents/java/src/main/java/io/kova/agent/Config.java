@@ -43,6 +43,8 @@ public final class Config {
     public final Set<String> appPackages;
     public final boolean flushOnRequest;
     public final int flushTimeoutMs;
+    public final boolean cbomEnabled;
+    public final String cbomOutput;
 
     private Config(Builder b) {
         this.enabled = b.enabled;
@@ -67,6 +69,9 @@ public final class Config {
         this.appPackages = Collections.unmodifiableSet(new HashSet<>(b.appPackages));
         this.flushOnRequest = b.flushOnRequest;
         this.flushTimeoutMs = clampFlushTimeout(b.flushTimeoutMs);
+        this.cbomEnabled = b.cbomEnabled;
+        String rawCbom = b.cbomOutput == null ? "" : b.cbomOutput.trim();
+        this.cbomOutput = (rawCbom.isEmpty() || "/dev/null".equals(rawCbom)) ? rawCbom : toAbsPath(rawCbom);
     }
 
     /**
@@ -204,6 +209,8 @@ public final class Config {
         b.appPackages = new HashSet<>(this.appPackages);
         b.flushOnRequest = this.flushOnRequest;
         b.flushTimeoutMs = this.flushTimeoutMs;
+        b.cbomEnabled = this.cbomEnabled;
+        b.cbomOutput = this.cbomOutput;
         return b;
     }
 
@@ -390,6 +397,8 @@ public final class Config {
         b.appPackages = parseCsv(pick("appPackages", "IAST_APP_PACKAGES", argsMap, env, ""));
         b.flushOnRequest = parseFlag(pick("flushOnRequest", "IAST_FLUSH_ON_REQUEST", argsMap, env), serverless);
         b.flushTimeoutMs = clampFlushTimeout(parseInt(pick("flushTimeoutMs", "IAST_FLUSH_TIMEOUT_MS", argsMap, env), DEFAULT_FLUSH_TIMEOUT_MS));
+        b.cbomEnabled = parseFlag(pick("cbomEnabled", "IAST_CBOM", argsMap, env), true);
+        b.cbomOutput = pick("cbom", "IAST_CBOM_OUTPUT", argsMap, env, "");
         return b.build();
     }
 
@@ -481,6 +490,8 @@ public final class Config {
         public Set<String> appPackages = new HashSet<>();
         public boolean flushOnRequest = false;
         public int flushTimeoutMs = DEFAULT_FLUSH_TIMEOUT_MS;
+        public boolean cbomEnabled = true;
+        public String cbomOutput = "";
 
         public Builder enabled(boolean v) { this.enabled = v; return this; }
         public Builder mode(String v) { this.mode = v; return this; }
@@ -502,6 +513,8 @@ public final class Config {
         public Builder appPackages(Set<String> v) { this.appPackages = v == null ? new HashSet<>() : new HashSet<>(v); return this; }
         public Builder flushOnRequest(boolean v) { this.flushOnRequest = v; return this; }
         public Builder flushTimeoutMs(int v) { this.flushTimeoutMs = v; return this; }
+        public Builder cbomEnabled(boolean v) { this.cbomEnabled = v; return this; }
+        public Builder cbomOutput(String v) { this.cbomOutput = v == null ? "" : v; return this; }
 
         public Config build() {
             return new Config(this);

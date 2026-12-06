@@ -23,6 +23,7 @@ let flushTimer = null;
 let inFlight = new Set();
 let routePromises = new Set();
 let hitsUnsupported = false;
+let cryptoUnsupported = false;
 let exitHooked = false;
 
 function effectiveTimeout(timeoutMs) {
@@ -55,6 +56,10 @@ function routesEndpoint(collector) {
 
 function hitsEndpoint(collector) {
   return `${validateCollectorUrl(collector)}/api/hits`;
+}
+
+function cryptoEndpoint(collector) {
+  return `${validateCollectorUrl(collector)}/api/crypto`;
 }
 
 /**
@@ -188,6 +193,7 @@ function drainBatch(timeoutMs = null) {
 
 function configure(collector, authToken = '', opts = {}) {
   hitsUnsupported = false;
+  cryptoUnsupported = false;
   if (collector) {
     try {
       baseUrl = validateCollectorUrl(collector);
@@ -285,6 +291,31 @@ async function postHits(service, hits, timeoutMs = null) {
   }
 }
 
+async function postCrypto(service, assets, timeoutMs = null) {
+  if (!baseUrl || !Array.isArray(assets) || assets.length === 0 || cryptoUnsupported) {
+    return null;
+  }
+  const url = `${baseUrl}/api/crypto`;
+  const payload = {
+    service,
+    language: identity.LANGUAGE,
+    ...(environment ? { environment } : {}),
+    ...(release ? { release } : {}),
+    assets,
+  };
+  try {
+    const p = postJson(url, payload, null, timeoutMs);
+    trackPromise(p);
+    return await p;
+  } catch (err) {
+    if (err && err.statusCode === 404) {
+      cryptoUnsupported = true;
+      return null;
+    }
+    throw err;
+  }
+}
+
 async function flush(timeoutMs = 3000) {
   if (flushTimer) {
     clearTimeout(flushTimer);
@@ -326,6 +357,7 @@ function reset() {
   inFlight.clear();
   routePromises.clear();
   hitsUnsupported = false;
+  cryptoUnsupported = false;
 }
 
 module.exports = {
@@ -333,11 +365,13 @@ module.exports = {
   findingsEndpoint,
   routesEndpoint,
   hitsEndpoint,
+  cryptoEndpoint,
   configure,
   send,
   sendRoutes,
   waitForRoutes,
   postHits,
+  postCrypto,
   postJson,
   flush,
   reset,

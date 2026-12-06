@@ -4,6 +4,7 @@ import io.kova.agent.context.ContextHolder;
 import io.kova.agent.context.RequestContext;
 import io.kova.agent.context.Source;
 import io.kova.agent.scrub.SecretScrubber;
+import io.kova.agent.telemetry.CbomRegistry;
 import io.kova.agent.telemetry.FindingReporter;
 import io.kova.agent.telemetry.PolicyPoller;
 import io.kova.agent.telemetry.RouteCoverage;
@@ -47,6 +48,14 @@ public final class RuntimeEngine {
                 currentConfig.release);
         RouteCoverage.configure(
                 RuntimeEngine::serviceName,
+                () -> !currentConfig.collector.isEmpty(),
+                () -> currentConfig.flushOnRequest);
+        CbomRegistry.configure(
+                currentConfig.cbomEnabled,
+                RuntimeEngine::serviceName,
+                () -> currentConfig.environment,
+                () -> currentConfig.release,
+                () -> currentConfig.appPackages,
                 () -> !currentConfig.collector.isEmpty(),
                 () -> currentConfig.flushOnRequest);
         PolicyPoller.configure(
@@ -122,6 +131,10 @@ public final class RuntimeEngine {
             if (rem > 0) {
                 RouteCoverage.report(rem);
             }
+            rem = deadline - System.currentTimeMillis();
+            if (rem > 0 && cfg.cbomEnabled) {
+                CbomRegistry.report(rem);
+            }
         } catch (Throwable err) {
             Log.debug("flush failed", err);
         }
@@ -156,6 +169,9 @@ public final class RuntimeEngine {
             if (cfg != null && !cfg.sarif.isEmpty() && !"/dev/null".equals(cfg.output)) {
                 List<Map<String, Object>> loaded = SarifWriter.load(cfg.output);
                 SarifWriter.write(loaded, cfg.sarif);
+            }
+            if (cfg != null && cfg.cbomEnabled && !cfg.cbomOutput.isEmpty() && !"/dev/null".equals(cfg.cbomOutput)) {
+                CbomRegistry.writeCbom(cfg.cbomOutput);
             }
             if (cfg != null && !cfg.quiet && FindingReporter.count() > 0) {
                 Log.info(FindingReporter.count() + " finding(s) written to " + cfg.output);
@@ -258,6 +274,7 @@ public final class RuntimeEngine {
         PolicyPoller.reset();
         FindingReporter.reset();
         RouteCoverage.reset();
+        CbomRegistry.reset();
         TelemetrySender.reset();
         ContextHolder.clearForTests();
     }

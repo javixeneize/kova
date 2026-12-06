@@ -101,6 +101,7 @@ public final class SnapStartSupport {
             PolicyPoller.prepareForCheckpoint();
             TelemetrySender.prepareForCheckpoint();
             RouteCoverage.prepareForCheckpoint();
+            CbomRegistry.prepareForCheckpoint();
         } catch (Throwable err) {
             Log.debug("SnapStart beforeCheckpoint failed (failing open)", err);
         }
@@ -113,6 +114,7 @@ public final class SnapStartSupport {
         try {
             TelemetrySender.afterRestore();
             RouteCoverage.afterRestore();
+            CbomRegistry.afterRestore();
             PolicyPoller.afterRestore();
             Config current = RuntimeEngine.config();
             if (current != null) {
