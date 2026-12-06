@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Runtime CBOM (Cryptography Bill of Materials — CycloneDX 1.6) & Post-Quantum (PQC) readiness across all 4 agents, collector, and dashboard**:
+  - **Collector & Dashboard (`kova-server`)**: canonical `POST /api/crypto` protocol schema (`spec/protocol/crypto.schema.json`), pure-stdlib PQC & weak-crypto classifier (`weak` / `quantum-vulnerable` / `quantum-safe`, NIST quantum security level `0`–`5`, NIST/ISO OIDs), SQLite schema v13 `crypto_assets` persistence with fingerprint deduplication, `GET /api/crypto` & `GET /api/cbom` (`application/vnd.cyclonedx+json`) endpoints, and a new **Crypto** tab in the Vue 3 dashboard with PQC readiness KPIs, risk/primitive/type filters, source attribution, and one-click CycloneDX 1.6 download.
+  - **Python agent (`iast_agent`)**: zero-dependency stdlib hooks for `hashlib` (hashes, `pbkdf2_hmac`, `scrypt`), `hmac`, negotiated `ssl.SSLSocket.do_handshake` TLS versions/cipher suites, accepted JWT `header.alg`, plus lazy optional hooks for `cryptography`, `bcrypt`, and `argon2`; adds `--cbom` / `--no-cbom` CLI flags (`IAST_CBOM`, `IAST_CBOM_OUTPUT`) and `iast_agent.write_cbom()`.
+  - **Node.js agent (`@kova/agent`)**: zero-dependency hooks for `node:crypto` (hashes, HMAC, ciphers, sign/verify, PBKDF2, scrypt, keypair generation), `node:tls` (`tls.connect` protocol & cipher suite), and JWT `header.alg`; adds `--cbom` / `--no-cbom` to `kova-node` and `writeCbom()`.
+  - **Java agent (`kova-agent.jar`)**: bootstrap-safe ByteBuddy JCA/JSSE hooks on `MessageDigest`, `Cipher` (including bare-`"AES"` ECB detection and `"RSA/ECB/..."` disambiguation), `Mac`, `Signature`, `SecretKeyFactory`, `KeyPairGenerator.initialize(int)`, `SSLSocketImpl.startHandshake`, and JWT `header.alg`, with SnapStart/CRaC lifecycle support and `-javaagent:...=cbom=<path>` export.
+  - **Go agent (`kova-go`)**: zero-dependency `-toolexec` AST hooks for `crypto/md5`, `crypto/sha1`, `crypto/sha256`, `crypto/sha512`, `crypto/hmac`, `crypto/aes`, `crypto/cipher`, `crypto/des`, `crypto/rc4`, `crypto/rsa`, `crypto/ecdsa`, `crypto/ed25519`, and `crypto/tls`, plus `RecordTLSConnectionState`, JWT `header.alg`, `IAST_CBOM_OUTPUT` on `Shutdown()`, and `WriteCBOM()`.
+  - **Documentation**: added [docs/cbom.md](docs/cbom.md) and updated `docs/protocol.md`, `docs/dashboard.md`, and `README.md`.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

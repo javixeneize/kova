@@ -1,6 +1,6 @@
 # 🔌 The agent protocol
 
-Every Kova agent, whatever language it lives in, talks to the collector the same way: four JSON
+Every Kova agent, whatever language it lives in, talks to the collector the same way: five JSON
 endpoints. This page is that contract. The JSON Schemas in [`spec/protocol/`](../spec/protocol)
 say the same thing for machines:
 
@@ -9,6 +9,7 @@ say the same thing for machines:
 | `POST /api/findings` | agent → collector: a finding, every time it happens | [`finding.schema.json`](../spec/protocol/finding.schema.json) |
 | `POST /api/routes` | agent → collector: the app's routes, when it starts | [`routes.schema.json`](../spec/protocol/routes.schema.json) |
 | `POST /api/hits` | agent → collector: how many requests each route served | [`hits.schema.json`](../spec/protocol/hits.schema.json) |
+| `POST /api/crypto` | agent → collector: runtime cryptographic assets (CBOM) | [`crypto.schema.json`](../spec/protocol/crypto.schema.json) |
 | `GET /api/policy?service=<name>` | collector → agent: effective live protection policy (`ETag` / `304`) | [`policy.schema.json`](../spec/protocol/policy.schema.json) |
 
 ## 🧱 The basics
@@ -141,6 +142,52 @@ in, and once more when the app exits.
 ```json
 {"service": "shop", "hits": [{"method": "GET", "path": "/users/:id", "count": 12}]}
 ```
+
+## 🔐 `POST /api/crypto`
+
+Batched runtime cryptographic asset observations (algorithms, cipher modes, key sizes, KDFs,
+accepted JWT `alg` headers, and negotiated TLS protocols/cipher suites) sent every 10 seconds,
+on exit, and during serverless `flush()`. Up to `1000` distinct entries per batch; deduplicated
+server-side by fingerprint with accumulated `uses` counts and automatic PQC risk classification
+(see [docs/cbom.md](cbom.md)):
+
+```json
+{
+  "service": "shop",
+  "language": "python",
+  "environment": "production",
+  "release": "v1.4.2",
+  "assets": [
+    {
+      "asset_type": "algorithm",
+      "algorithm": "AES-256-GCM",
+      "primitive": "ae",
+      "mode": "gcm",
+      "key_bits": 256,
+      "library": "cryptography",
+      "api": "cryptography.aead.AESGCM",
+      "file": "app/crypto.py",
+      "line": 18,
+      "function": "encrypt_token",
+      "uses": 42
+    },
+    {
+      "asset_type": "protocol",
+      "algorithm": "TLSv1.3",
+      "primitive": "tls",
+      "protocol_version": "1.3",
+      "cipher_suite": "TLS_AES_256_GCM_SHA384",
+      "target": "api.stripe.com:443",
+      "library": "ssl",
+      "api": "ssl.SSLSocket.do_handshake",
+      "uses": 7
+    }
+  ]
+}
+```
+
+The answer is `{"stored": 2, "new": 2, "updated": 0, "rejected": 0}`. Older collectors that return
+`404` cause the agent to stop sending `/api/crypto` silently (fail-open).
 
 ## 🛡️ `GET /api/policy?service=<name>`
 

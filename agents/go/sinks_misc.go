@@ -151,6 +151,7 @@ func AnalyzeHash(rc *RequestContext, algorithm, data, sink string) *Finding {
 
 // HookMD5Sum replaces crypto/md5.Sum in -toolexec instrumented packages.
 func HookMD5Sum(data []byte) [md5.Size]byte {
+	RecordCrypto(CryptoAsset{Algorithm: "MD5", Primitive: "hash", KeyBits: 128, Library: "crypto/md5", API: "md5.Sum"})
 	_, _ = Guarded(func(rc *RequestContext) *Finding {
 		return AnalyzeHash(rc, "md5", string(data), "crypto/md5.Sum")
 	})
@@ -159,6 +160,7 @@ func HookMD5Sum(data []byte) [md5.Size]byte {
 
 // HookSHA1Sum replaces crypto/sha1.Sum in -toolexec instrumented packages.
 func HookSHA1Sum(data []byte) [sha1.Size]byte {
+	RecordCrypto(CryptoAsset{Algorithm: "SHA-1", Primitive: "hash", KeyBits: 160, Library: "crypto/sha1", API: "sha1.Sum"})
 	_, _ = Guarded(func(rc *RequestContext) *Finding {
 		return AnalyzeHash(rc, "sha1", string(data), "crypto/sha1.Sum")
 	})
@@ -204,11 +206,13 @@ func (w *watchedHash) Reset() {
 
 // HookMD5New replaces crypto/md5.New in -toolexec instrumented packages.
 func HookMD5New() hash.Hash {
+	RecordCrypto(CryptoAsset{Algorithm: "MD5", Primitive: "hash", KeyBits: 128, Library: "crypto/md5", API: "md5.New"})
 	return &watchedHash{Hash: md5.New(), algo: "md5", sink: "crypto/md5.New"}
 }
 
 // HookSHA1New replaces crypto/sha1.New in -toolexec instrumented packages.
 func HookSHA1New() hash.Hash {
+	RecordCrypto(CryptoAsset{Algorithm: "SHA-1", Primitive: "hash", KeyBits: 160, Library: "crypto/sha1", API: "sha1.New"})
 	return &watchedHash{Hash: sha1.New(), algo: "sha1", sink: "crypto/sha1.New"}
 }
 

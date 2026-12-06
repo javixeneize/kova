@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Find the flaws. Stop the attacks.</strong><br>
-  Zero-code runtime <strong>IAST + RASP</strong> for Java, Node.js, Python, and Go web apps &amp; AWS Lambda — single-file collector, live dashboard, SARIF 2.1.0 for CI.
+  Zero-code runtime <strong>IAST + RASP + CBOM</strong> for Java, Node.js, Python, and Go web apps &amp; AWS Lambda — single-file collector, live dashboard, SARIF 2.1.0 &amp; CycloneDX 1.6 for CI.
 </p>
 
 <p align="center">
@@ -49,6 +49,7 @@ One agent handles two distinct jobs, separated cleanly in the dashboard:
 |---|---|---|---|
 | 🔍 **Vulnerabilities (IAST)** | Unsafe data flows reached by **normal traffic or tests** (e.g. `GET /users?name=alice` interpolated into SQL, or a missing `HttpOnly` cookie) — no attack payloads needed. | Local dev, QA, staging, CI (`--fail-on`, SARIF 2.1.0) | **Never blocks** benign traffic or posture rules (`weak-hash`, `insecure-cookie`). |
 | 🛡️ **Attacks (RASP)** | Active **exploit payloads** that alter syntax or target (`' OR '1'='1`, `../../etc/passwd`, `;id`, cloud metadata SSRF, SpEL/SSTI, reflected XSS, open redirects). | Staging & runtime protection | Controlled by `IAST_MODE` below. |
+| 🔐 **Runtime CBOM (CycloneDX 1.6)** | Actual **cryptographic algorithms, key sizes, modes, JWT `alg`s, and negotiated TLS cipher suites** executed at runtime, classified for **Post-Quantum (PQC)** readiness (`weak` / `quantum-vulnerable` / `quantum-safe`). | Crypto inventory, PQC migration, DORA / NIS2 compliance (`--cbom`, Dashboard **Crypto** tab) | Passive observation only (**never blocks**). |
 
 | `IAST_MODE` | Behavior on a confirmed exploit | HTTP response | Dashboard (**Attacks** tab) |
 |---|---|---|---|
@@ -135,7 +136,7 @@ export IAST_MODE="report"                       # "report" (IAST) or "block" (IA
   </tr>
 </table>
 
-Views, live hot-reload policies, **real-time webhooks** (Slack, Discord, Microsoft Teams, HMAC-SHA256 generic), exports (CSV/JSON/SARIF), security hardening, and REST/SSE API: **[docs/dashboard.md](docs/dashboard.md)**.
+Views, **Runtime CBOM (CycloneDX 1.6)** & PQC readiness, live hot-reload policies, **real-time webhooks** (Slack, Discord, Microsoft Teams, HMAC-SHA256 generic), exports (CSV/JSON/SARIF/CBOM), security hardening, and REST/SSE API: **[docs/dashboard.md](docs/dashboard.md)** & **[docs/cbom.md](docs/cbom.md)**.
 
 <a id="what-it-catches"></a>
 ## 🛡️ Rules & CI
@@ -147,10 +148,10 @@ Kova ships with **18+ built-in OWASP rules** validated across all agents against
 - **Data & runtime:** Insecure deserialization (`pickle`, `ObjectInputStream`, unsafe YAML) · ReDoS · Prototype pollution (Node.js)
 - **HTTP responses, APIs & crypto:** Reflected XSS (incl. gzip/deflate HTML) · Open redirect · **CORS misconfiguration** (reflected cross-site/`null` + credentials) · **Insecure JWT** (`alg: none`, unsigned, `jwk`/`jku`/`kid`, weak HMAC secrets) · Weak hashing (`md5`/`sha1`) · Insecure cookies
 
-Run your integration tests in CI with `--fail-on` and upload **SARIF 2.1.0** straight to GitHub Code Scanning:
+Run your integration tests in CI with `--fail-on`, upload **SARIF 2.1.0** straight to GitHub Code Scanning, and export a live **CycloneDX 1.6 CBOM**:
 
 ```sh
-kova --fail-on high --sarif kova.sarif -- python -m pytest tests/integration
+kova --fail-on high --sarif kova.sarif --cbom kova.cdx.json -- python -m pytest tests/integration
 ```
 
 See the full rule matrix in **[docs/agent.md#what-it-detects](docs/agent.md#what-it-detects)** and GitHub Actions / Docker / Kubernetes examples in each agent guide.
@@ -182,6 +183,7 @@ Kova is built for **sub-millisecond overhead** in live traffic — lazy source e
 | 🐍 [Python agent](docs/agent.md) | `PYTHONPATH`, `kova` CLI, Flask/FastAPI/Django/WSGI, 16-rule matrix, Docker/K8s, CI |
 | 🐹 [Go agent](docs/agent-go.md) | `kova-go build` (`-toolexec`), `net/http`/Gin/Echo/Chi/Fiber, AWS Lambda Go, Docker/K8s, CI |
 | ⚡ [Serverless & AWS Lambda](docs/serverless.md) | Lambda Layers (Python, Node.js, Java + SnapStart), Go `provided.al2023`, API Gateway v1/v2, ALB, Cloud Run, SAM/Terraform/CDK |
+| 🔐 [Runtime CBOM (CycloneDX 1.6)](docs/cbom.md) | Live cryptographic inventory, PQC readiness (`weak` / `quantum-vulnerable` / `quantum-safe`), TLS cipher suites, `--cbom` export across all 4 agents |
 | 📊 [Collector & dashboard](docs/dashboard.md) | `kova-server`, persistence (`iast.db`), auth & reverse proxy, views, exports, REST/SSE API |
 | 🧪 [Testing & demos](docs/testing.md) | End-to-end Java, Node.js, Python, and Go demos, live `curl` commands, and test suites |
 | 🛰️ [Agent protocol](docs/protocol.md) | Language-agnostic telemetry API & JSON Schemas (`spec/protocol/`) |
