@@ -8,7 +8,7 @@ import threading
 import time
 from typing import Optional
 
-from . import log, policy, reporter, sender
+from . import cbom, log, policy, reporter, sender
 from .config import Config
 
 _lock = threading.RLock()
@@ -60,6 +60,9 @@ def flush(timeout_ms: Optional[int] = None) -> None:
         rem = deadline - time.monotonic()
         if rem > 0:
             coverage.report(timeout=rem)
+        rem = deadline - time.monotonic()
+        if rem > 0 and cfg.cbom_enabled:
+            cbom.report(timeout=rem)
     except Exception:
         log.exception("flush failed")
 
@@ -95,11 +98,23 @@ def start(**overrides) -> Config:
                       flask_hooks.install, django_hooks.install, starlette_hooks.install, lambda_hooks.install]
         if "regex-injection" not in cfg.disabled:  # the regex hook sits on a hot path: skip it when unused
             installers.append(regexes.install)
+        if cfg.cbom_enabled:
+            installers.append(cbom.install)
         for install in installers:
             try:
                 install()
             except Exception:
                 log.exception("could not install %s", install.__module__)
+        service_name = cfg.service or _script_name()
+        if cfg.cbom_enabled:
+            cbom.configure(
+                service=service_name,
+                environment=cfg.environment,
+                release=cfg.release,
+                output=cfg.cbom_output,
+                collector=cfg.collector,
+                flush_on_request=cfg.flush_on_request,
+            )
         if cfg.collector:
             req_timeout = min(5.0, cfg.flush_timeout_ms / 1000.0) if cfg.flush_on_request else 5.0
             sender.configure(
@@ -112,7 +127,7 @@ def start(**overrides) -> Config:
             policy.configure(
                 cfg.collector,
                 cfg.token,
-                cfg.service or _script_name(),
+                service_name,
                 cfg.policy_poll_seconds,
                 apply_policy,
             )

@@ -175,6 +175,8 @@ class Config:
     policy_poll_seconds: int = DEFAULT_POLICY_POLL_SECONDS  # 0 disables live policy polling
     flush_on_request: bool = False   # deterministically flush telemetry before request/invocation ends
     flush_timeout_ms: int = DEFAULT_FLUSH_TIMEOUT_MS  # fail-open latency budget for per-request flush
+    cbom_enabled: bool = True        # observe runtime cryptographic assets (CycloneDX 1.6 CBOM)
+    cbom_output: str = ""            # optional local CycloneDX 1.6 CBOM JSON output path
 
     def should_block(self, rule: str, kind: str, blockable: bool = True) -> bool:
         """True when a finding must be blocked. In block mode, ALL blockable exploit rules are
@@ -253,6 +255,8 @@ class Config:
             policy_poll_seconds=_number("IAST_POLICY_POLL_SECONDS", default_poll, source),
             flush_on_request=_flag("IAST_FLUSH_ON_REQUEST", serverless, source),
             flush_timeout_ms=_number("IAST_FLUSH_TIMEOUT_MS", DEFAULT_FLUSH_TIMEOUT_MS, source),
+            cbom_enabled=_flag("IAST_CBOM", True, source),
+            cbom_output=(source.get("IAST_CBOM_OUTPUT") or "").strip(),
         )
         known = {f.name for f in fields(cls)}
         for key, value in overrides.items():
@@ -275,6 +279,11 @@ class Config:
         cfg.min_length = max(1, int(cfg.min_length))
         cfg.flush_on_request = bool(cfg.flush_on_request)
         cfg.flush_timeout_ms = _clamp_flush_timeout(cfg.flush_timeout_ms)
+        cfg.cbom_enabled = bool(cfg.cbom_enabled)
+        cleaned_cbom = (cfg.cbom_output or "").strip()
+        cfg.cbom_output = (
+            cleaned_cbom if (not cleaned_cbom or cleaned_cbom == "/dev/null") else os.path.abspath(cleaned_cbom)
+        )
         cleaned_out = (cfg.output or "").strip() or default_output
         cfg.output = cleaned_out if cleaned_out == "/dev/null" else os.path.abspath(cleaned_out)
         return cfg

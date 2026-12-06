@@ -47,4 +47,28 @@ def sync_policy(timeout=3.0):
     return agent.sync_policy(timeout=timeout)
 
 
-__all__ = ["IastBlocked", "start", "flush", "wrap_lambda", "apply_policy", "sync_policy", "__version__"]
+def write_cbom(path, service=None):
+    """Write a CycloneDX 1.6 Runtime CBOM JSON file for cryptographic assets observed so far."""
+    from . import cbom
+
+    return cbom.write_cbom(path, service=service)
+
+
+def cbom_snapshot():
+    """Return a list of cryptographic assets observed at runtime so far."""
+    from . import cbom
+
+    return cbom.snapshot()
+
+
+__all__ = [
+    "IastBlocked",
+    "start",
+    "flush",
+    "wrap_lambda",
+    "apply_policy",
+    "sync_policy",
+    "write_cbom",
+    "cbom_snapshot",
+    "__version__",
+]
