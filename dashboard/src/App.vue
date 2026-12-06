@@ -27,6 +27,7 @@ import AlertsView from './components/AlertsView.vue'
 import AppsHome from './components/AppsHome.vue'
 import AttacksView from './components/AttacksView.vue'
 import ConfirmModal from './components/ConfirmModal.vue'
+import CryptoView from './components/CryptoView.vue'
 import EndpointMap from './components/EndpointMap.vue'
 import EndpointsView from './components/EndpointsView.vue'
 import FindingDrawer from './components/FindingDrawer.vue'
@@ -51,6 +52,7 @@ const VIEW_LABELS = {
   attacks: 'Attacks',
   endpoints: 'Endpoints',
   map: 'Map',
+  crypto: 'Crypto / CBOM',
   policy: 'Protection',
   alerts: 'Alerts',
   stream: 'Live',
@@ -158,6 +160,7 @@ const tabs = computed(() => {
       { id: 'attacks', label: 'Attacks', icon: 'bolt', count: app ? app.attacks : null, alert: exploitedAttacks(app || {}) > 0 },
       { id: 'endpoints', label: 'Endpoints', icon: 'list', count: map ? map.stats.endpoints : null },
       { id: 'map', label: 'Map', icon: 'network' },
+      { id: 'crypto', label: 'Crypto', icon: 'key' },
       { id: 'policy', label: 'Protection', icon: 'sliders' },
       { id: 'alerts', label: 'Alerts', icon: 'bell' },
       liveTab,
@@ -170,6 +173,7 @@ const tabs = computed(() => {
       id: 'attacks', label: 'Attacks', icon: 'bolt', count: totalAttacks.value,
       alert: services.value.some((s) => exploitedAttacks(s) > 0),
     },
+    { id: 'crypto', label: 'Crypto', icon: 'key' },
     { id: 'policy', label: 'Protection', icon: 'sliders' },
     { id: 'alerts', label: 'Alerts', icon: 'bell' },
     liveTab,
@@ -1029,6 +1033,13 @@ onBeforeUnmount(() => {
           :service="inApp ? filters.service : ''"
           :now="now"
           @open-app="openApp"
+        />
+
+        <!-- Crypto / CBOM: runtime cryptography inventory & CycloneDX 1.6 export -->
+        <CryptoView
+          v-else-if="view === 'crypto'"
+          :service="inApp ? filters.service : ''"
+          :now="now"
         />
 
         <!-- Alerts: real-time webhooks (Slack, Discord, Teams, HMAC-SHA256 generic) -->
