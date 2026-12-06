@@ -18,6 +18,8 @@ function printHelp() {
       `  --mode report|block       report records findings; block also stops attacks (default: report)\n` +
       `  --output PATH             JSON lines file for findings (default: iast-findings.jsonl)\n` +
       `  --sarif PATH              SARIF 2.1.0 file written when the command ends\n` +
+      `  --cbom PATH               CycloneDX 1.6 CBOM JSON file written when the command ends\n` +
+      `  --no-cbom                 disable runtime cryptographic asset discovery (CBOM)\n` +
       `  --service NAME            app name in findings\n` +
       `  --collector URL           URL of kova-server, e.g. http://localhost:8800\n` +
       `  --token TOKEN             Bearer token for the collector\n` +
@@ -40,6 +42,8 @@ function parseArgs(argv, env = process.env) {
     mode: env.IAST_MODE || 'report',
     output: env.IAST_OUTPUT || 'iast-findings.jsonl',
     sarif: '',
+    cbom: env.IAST_CBOM_OUTPUT || '',
+    noCbom: false,
     service: env.IAST_SERVICE || '',
     collector: env.IAST_COLLECTOR || '',
     token: env.IAST_TOKEN || '',
@@ -74,6 +78,11 @@ function parseArgs(argv, env = process.env) {
       i += 1;
       continue;
     }
+    if (arg === '--no-cbom') {
+      opts.noCbom = true;
+      i += 1;
+      continue;
+    }
 
     const eq = arg.indexOf('=');
     const flag = eq >= 0 ? arg.slice(0, eq) : arg;
@@ -98,6 +107,9 @@ function parseArgs(argv, env = process.env) {
         break;
       case '--sarif':
         opts.sarif = nextVal();
+        break;
+      case '--cbom':
+        opts.cbom = nextVal();
         break;
       case '--service':
         opts.service = nextVal();
@@ -144,6 +156,7 @@ function formatNodeOptionPath(filePath) {
 
 function buildChildEnv(opts, baseEnv = process.env) {
   const output = path.resolve((opts.output || '').trim() || 'iast-findings.jsonl');
+  const cbomPath = opts.cbom && !opts.noCbom ? path.resolve(opts.cbom) : '';
   const env = { ...baseEnv };
   const requireFlag = `--require ${formatNodeOptionPath(REGISTER_CJS)}`;
   const existing = (env.NODE_OPTIONS || '').trim();
@@ -152,6 +165,13 @@ function buildChildEnv(opts, baseEnv = process.env) {
   env.IAST_MODE = opts.mode;
   env.IAST_OUTPUT = output;
   env.IAST_LAUNCHER = '1';
+  if (opts.noCbom) {
+    env.IAST_CBOM = '0';
+    delete env.IAST_CBOM_OUTPUT;
+  } else if (cbomPath) {
+    env.IAST_CBOM = '1';
+    env.IAST_CBOM_OUTPUT = cbomPath;
+  }
   if (opts.service) env.IAST_SERVICE = opts.service;
   if (opts.collector) env.IAST_COLLECTOR = opts.collector;
   if (opts.token) env.IAST_TOKEN = opts.token;
@@ -160,7 +180,7 @@ function buildChildEnv(opts, baseEnv = process.env) {
   if (opts.blockRules) env.IAST_BLOCK_RULES = opts.blockRules;
   if (opts.unblockRules) env.IAST_UNBLOCK_RULES = opts.unblockRules;
   if (opts.excludePaths) env.IAST_EXCLUDE_PATHS = opts.excludePaths;
-  return { env, output };
+  return { env, output, cbomPath };
 }
 
 function isRegularOrMissing(filePath) {
@@ -190,7 +210,7 @@ async function runMain(argv = process.argv.slice(2)) {
     return 2;
   }
 
-  const { env, output } = buildChildEnv(opts);
+  const { env, output, cbomPath } = buildChildEnv(opts);
   const parsedOut = path.parse(output);
   const sarifPath = opts.sarif
     ? path.resolve(opts.sarif)
@@ -200,6 +220,13 @@ async function runMain(argv = process.argv.slice(2)) {
   if (!opts.append && kept && fs.existsSync(output)) {
     try {
       fs.unlinkSync(output);
+    } catch (_) {
+      // Fail open
+    }
+  }
+  if (cbomPath && fs.existsSync(cbomPath)) {
+    try {
+      fs.unlinkSync(cbomPath);
     } catch (_) {
       // Fail open
     }
@@ -271,6 +298,16 @@ async function runMain(argv = process.argv.slice(2)) {
   }
   if (opts.collector && findings.length > 0) {
     process.stderr.write(`[kova] also sent to ${opts.collector}\n`);
+  }
+  if (cbomPath && fs.existsSync(cbomPath)) {
+    let count = 0;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(cbomPath, 'utf8'));
+      count = Array.isArray(parsed.components) ? parsed.components.length : 0;
+    } catch (_) {
+      count = 0;
+    }
+    process.stderr.write(`[kova] CBOM (CycloneDX 1.6): ${frames.displayPath(cbomPath)} (${count} asset(s))\n`);
   }
 
   if (opts.failOn && code === 0) {

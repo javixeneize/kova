@@ -212,6 +212,7 @@ module.exports = {
   AGENT_SRC_DIR,
   classifyFile,
   displayPath,
+  readFrames,
   callerIsApp,
   directCallerIsApp,
   appLocation,

@@ -238,6 +238,24 @@ public final class ApiSecurityDetector {
         return matched;
     }
 
+    public static String extractJwtAlgorithm(String rawToken) {
+        String token = extractJwtCandidate(rawToken);
+        if (token == null) return null;
+        int d1 = token.indexOf('.');
+        if (d1 <= 0) return null;
+        byte[] headerBytes = b64urlDecode(token.substring(0, d1));
+        if (headerBytes == null) return null;
+        try {
+            Map<String, Object> header = Json.parseObject(new String(headerBytes, StandardCharsets.UTF_8));
+            Object algRaw = header.get("alg");
+            if (algRaw == null) return null;
+            String alg = algRaw.toString().trim();
+            return alg.isEmpty() ? null : alg;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     public static Verdict classifyJwt(String rawToken, int status) {
         if (status < 200 || status >= 400) return null;
         String token = extractJwtCandidate(rawToken);

@@ -2,6 +2,7 @@ package io.kova.agent.sinks;
 
 import io.kova.agent.BootstrapInstaller;
 import io.kova.agent.Log;
+import io.kova.agent.telemetry.CbomRegistry;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.asm.Advice;
 import net.bytebuddy.description.type.TypeDescription;
@@ -28,8 +29,9 @@ public final class SinkTransformers {
         if (inst == null) return;
         ClassFileLocator locator = BootstrapInstaller.adviceLocator();
 
-        // Pre-initialize SinkBridge & ProcessBuilder to avoid ClassCircularityError during JDK classload
+        // Pre-initialize SinkBridge, CbomRegistry & ProcessBuilder to avoid ClassCircularityError during JDK classload
         try {
+            Class.forName(CbomRegistry.class.getName());
             Class.forName(SinkBridge.class.getName());
             Class.forName("java.lang.ProcessBuilder");
         } catch (Throwable ignored) {}
@@ -137,7 +139,33 @@ public final class SinkTransformers {
                 .type(ElementMatchers.named("java.security.MessageDigest"))
                 .transform((b, td, cl, mod, pd) -> b
                         .visit(Advice.to(MessageDigestAdvice.class, locator)
-                                .on(ElementMatchers.named("digest").and(ElementMatchers.takesArgument(0, byte[].class)))))
+                                .on(ElementMatchers.named("digest").and(ElementMatchers.takesArgument(0, byte[].class))))
+                        .visit(Advice.to(MessageDigestGetInstanceAdvice.class, locator)
+                                .on(ElementMatchers.named("getInstance").and(ElementMatchers.takesArgument(0, String.class)))))
+                .type(ElementMatchers.named("javax.crypto.Cipher"))
+                .transform((b, td, cl, mod, pd) -> b
+                        .visit(Advice.to(CipherGetInstanceAdvice.class, locator)
+                                .on(ElementMatchers.named("getInstance").and(ElementMatchers.takesArgument(0, String.class)))))
+                .type(ElementMatchers.named("javax.crypto.Mac"))
+                .transform((b, td, cl, mod, pd) -> b
+                        .visit(Advice.to(MacGetInstanceAdvice.class, locator)
+                                .on(ElementMatchers.named("getInstance").and(ElementMatchers.takesArgument(0, String.class)))))
+                .type(ElementMatchers.named("java.security.Signature"))
+                .transform((b, td, cl, mod, pd) -> b
+                        .visit(Advice.to(SignatureGetInstanceAdvice.class, locator)
+                                .on(ElementMatchers.named("getInstance").and(ElementMatchers.takesArgument(0, String.class)))))
+                .type(ElementMatchers.named("javax.crypto.SecretKeyFactory"))
+                .transform((b, td, cl, mod, pd) -> b
+                        .visit(Advice.to(SecretKeyFactoryAdvice.class, locator)
+                                .on(ElementMatchers.named("getInstance").and(ElementMatchers.takesArgument(0, String.class)))))
+                .type(ElementMatchers.named("java.security.KeyPairGenerator"))
+                .transform((b, td, cl, mod, pd) -> b
+                        .visit(Advice.to(KeyPairGeneratorInitAdvice.class, locator)
+                                .on(ElementMatchers.named("initialize").and(ElementMatchers.takesArgument(0, int.class)))))
+                .type(ElementMatchers.named("sun.security.ssl.SSLSocketImpl"))
+                .transform((b, td, cl, mod, pd) -> b
+                        .visit(Advice.to(TlsHandshakeAdvice.class, locator)
+                                .on(ElementMatchers.named("startHandshake").and(ElementMatchers.takesArguments(0)))))
                 .installOn(inst);
     }
 
@@ -215,6 +243,55 @@ public final class SinkTransformers {
         @Advice.OnMethodEnter
         public static void onEnter(@Advice.This Object md, @Advice.Argument(0) byte[] input) {
             SinkBridge.onMessageDigest(md, input);
+        }
+    }
+
+    public static final class MessageDigestGetInstanceAdvice {
+        @Advice.OnMethodEnter
+        public static void onEnter(@Advice.Argument(0) String alg) {
+            SinkBridge.onMessageDigestGetInstance(alg);
+        }
+    }
+
+    public static final class CipherGetInstanceAdvice {
+        @Advice.OnMethodEnter
+        public static void onEnter(@Advice.Argument(0) String transformation) {
+            SinkBridge.onCipherGetInstance(transformation);
+        }
+    }
+
+    public static final class MacGetInstanceAdvice {
+        @Advice.OnMethodEnter
+        public static void onEnter(@Advice.Argument(0) String alg) {
+            SinkBridge.onMacGetInstance(alg);
+        }
+    }
+
+    public static final class SignatureGetInstanceAdvice {
+        @Advice.OnMethodEnter
+        public static void onEnter(@Advice.Argument(0) String alg) {
+            SinkBridge.onSignatureGetInstance(alg);
+        }
+    }
+
+    public static final class SecretKeyFactoryAdvice {
+        @Advice.OnMethodEnter
+        public static void onEnter(@Advice.Argument(0) String alg) {
+            SinkBridge.onSecretKeyFactoryGetInstance(alg);
+        }
+    }
+
+    public static final class KeyPairGeneratorInitAdvice {
+        @Advice.OnMethodEnter
+        public static void onEnter(@Advice.This Object kpg, @Advice.Argument(0) int keySize) {
+            SinkBridge.onKeyPairGeneratorInit(kpg, keySize);
+        }
+    }
+
+    public static final class TlsHandshakeAdvice {
+        @Advice.OnMethodExit(suppress = Throwable.class)
+        public static void onExit(@Advice.This Object sock) {
+            SinkBridge.onTlsHandshake(sock);
         }
     }
 }

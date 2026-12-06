@@ -183,6 +183,23 @@ function matchesWeakSecret(alg, signingInput, sigB64) {
   return matched;
 }
 
+function extractJwtAlgorithm(rawToken) {
+  const token = extractJwtCandidate(rawToken);
+  if (!token) return null;
+  const hB64 = token.split('.', 1)[0];
+  const headerBuf = b64urlDecode(hB64);
+  if (!headerBuf) return null;
+  try {
+    const header = JSON.parse(headerBuf.toString('utf8'));
+    if (!header || typeof header !== 'object' || Array.isArray(header)) return null;
+    if (header.alg === undefined || header.alg === null) return null;
+    const alg = String(header.alg).trim();
+    return alg || null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function classifyJwt(rawToken, status) {
   if (status < 200 || status >= 400) return null;
   const token = extractJwtCandidate(rawToken);
@@ -254,5 +271,6 @@ module.exports = {
   isSameSite,
   classifyCors,
   extractJwtCandidate,
+  extractJwtAlgorithm,
   classifyJwt,
 };

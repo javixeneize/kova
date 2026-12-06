@@ -2,6 +2,7 @@
 
 const zlib = require('node:zlib');
 const agent = require('../agent');
+const cbom = require('../cbom');
 const { Source, busy, current, guard } = require('../context');
 const apiSecurity = require('../detection/api_security');
 const urlRule = require('../detection/url');
@@ -266,6 +267,10 @@ function analyzeJwt(ctx, status, location = null, blockable = true, explicitToke
     }
   }
   for (const [src, raw] of candidates) {
+    const alg = apiSecurity.extractJwtAlgorithm(raw);
+    if (alg) {
+      cbom.recordJwt(alg, location);
+    }
     const verdict = apiSecurity.classifyJwt(raw, status);
     if (!verdict) continue;
     const ruleSpec = {

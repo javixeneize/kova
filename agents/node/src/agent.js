@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const { Config } = require('./config');
+const cbom = require('./cbom');
 const context = require('./context');
 const coverage = require('./coverage');
 const { KovaBlocked } = require('./errors');
@@ -47,6 +48,15 @@ function configureTelemetry(cfg) {
     hasCollector: () => Boolean(currentConfig.collector),
     isFlushOnRequest: () => Boolean(currentConfig.flushOnRequest),
   });
+  cbom.configure({
+    enabled: currentConfig.cbomEnabled,
+    getService: serviceName,
+    getEnvironment: () => currentConfig.environment,
+    getRelease: () => currentConfig.release,
+    getOutput: () => currentConfig.cbomOutput,
+    hasCollector: () => Boolean(currentConfig.collector),
+    isFlushOnRequest: () => Boolean(currentConfig.flushOnRequest),
+  });
   policy.configure(cfg.collector, cfg.token, serviceName(), cfg.policyPollSeconds, applyPolicy);
 }
 
@@ -85,6 +95,10 @@ async function flush(timeoutMs = null) {
     rem = deadline - Date.now();
     if (rem > 0) {
       await coverage.report(rem);
+    }
+    rem = deadline - Date.now();
+    if (rem > 0 && currentConfig.cbomEnabled) {
+      await cbom.report(rem);
     }
   } catch (err) {
     log.debug('flush failed', err);
@@ -207,6 +221,9 @@ function install(overrides = {}) {
   hook.installHookLoader();
   require('./frameworks').install();
   require('./sinks').install();
+  if (cfg.cbomEnabled) {
+    cbom.install();
+  }
 
   if (!exitSummaryHooked) {
     exitSummaryHooked = true;
@@ -230,6 +247,7 @@ function reset() {
   policy.reset();
   reporter.reset();
   coverage.reset();
+  cbom.reset();
   sender.reset();
 }
 
