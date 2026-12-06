@@ -400,7 +400,8 @@ class TestPythonCbomHooks(unittest.TestCase):
 
         # If Flask/iast_server is available, also verify full end-to-end ingestion into SQLite + /api/cbom.
         try:
-            from iast_server import create_app
+            import flask  # noqa: F401
+            from iast_server.app import create_app
         except ImportError:
             return
 
