@@ -362,6 +362,9 @@ func CheckJWT(rc *RequestContext, status int, loc *Location, blockable bool, exp
 		}
 	}
 	for _, c := range cands {
+		if alg := detection.ExtractJWTAlgorithm(c.raw); alg != "" {
+			RecordJWTAlgorithm(alg, loc)
+		}
 		verdict := detection.ClassifyJWT(c.raw, status)
 		if verdict == nil {
 			continue

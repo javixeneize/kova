@@ -77,7 +77,7 @@ local-only settings:
 - **DNS rebinding protection**: binds to `127.0.0.1` and accepts only `localhost` / `127.0.0.1` /
   `[::1]` `Host` headers by default. For a shared server, pass `--host 0.0.0.0 --allowed-host kova.example.internal`.
 - **Agent token vs. built-in dashboard login**: `--token` authenticates agent telemetry
-  (`POST /api/findings`, `POST /api/routes`, `POST /api/hits`, `GET /api/policy`). To protect the
+  (`POST /api/findings`, `POST /api/routes`, `POST /api/hits`, `POST /api/crypto`, `GET /api/policy`). To protect the
   dashboard UI and its read/triage/policy/webhook endpoints when exposed outside `localhost`, either
   set `--password` / `IAST_SERVER_PASSWORD` (built-in login with `HttpOnly`/`SameSite=Lax` cookies,
   per-session `X-Kova-CSRF` tokens, SHA-256 hashed SQLite sessions, PBKDF2-SHA256 hash support via
@@ -178,6 +178,12 @@ endpoint or sink box to filter Vulnerabilities, or export a self-contained **SVG
 
 ![The map of endpoints and dangerous calls](images/map.png)
 
+**Crypto.** Live **Runtime CBOM (CycloneDX 1.6)** and **Post-Quantum Cryptography (PQC)** readiness
+inventory across the whole fleet or the selected application: PQC readiness score, breakdown tiles
+(*Weak / Broken*, *Quantum-vulnerable*, *Quantum-safe*, *TLS protocols*), filterable asset table
+with source location (`file:line`), cipher suites, negotiated TLS targets, invocation counts, and
+one-click **Export CycloneDX 1.6 CBOM** (`.cdx.json`). See [docs/cbom.md](cbom.md).
+
 **Protection.** Live hot-reload policy editor (available both globally across all apps via the
 `*` default policy and per-application as an override). Changes take effect automatically on every
 connected Python, Node.js, Java, and Go agent (default poll interval: 30 s) **without restarting**:
@@ -270,6 +276,9 @@ The three agent routes are a protocol of their own, for agents in any language: 
 | `POST /api/findings` | Ingest one finding or a batch of up to `1000` (agents) |
 | `POST /api/routes` | Register discovered routes for an app, up to `1000` per batch (agents) |
 | `POST /api/hits` | Report per-route request hit counts (agents) |
+| `POST /api/crypto` | Ingest runtime cryptographic asset observations for CBOM & PQC analysis (agents) |
+| `GET /api/crypto` | List observed runtime crypto assets + PQC readiness summary (`service`, `environment`, `risk`, `asset_type`, `primitive`, `q`, `limit`) |
+| `GET /api/cbom` | Export standard **CycloneDX 1.6** CBOM JSON (`application/vnd.cyclonedx+json`, same filters as `/api/crypto`) |
 | `GET /api/policy?service=<name>` | Fetch effective live protection policy with `ETag` / `304` (agents; honors `--token`) |
 | `GET /api/policies` | List all stored policies (`*` global + per-service) and rule metadata |
 | `GET /api/policy/<service>` | Fetch raw override, global default, and resolved effective policy for one app (`*` for global) |

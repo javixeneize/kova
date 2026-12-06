@@ -268,6 +268,31 @@ func matchesWeakSecret(alg, signingInput, sigB64 string) bool {
 	return matched
 }
 
+// ExtractJWTAlgorithm parses a compact JWS header and returns its `alg` value, or "" if invalid.
+func ExtractJWTAlgorithm(rawToken string) string {
+	token := ExtractJWTCandidate(rawToken)
+	if token == "" {
+		return ""
+	}
+	hB64, _, ok := strings.Cut(token, ".")
+	if !ok || hB64 == "" {
+		return ""
+	}
+	headerBytes := decodeB64URL(hB64)
+	if len(headerBytes) == 0 {
+		return ""
+	}
+	var header map[string]any
+	if err := json.Unmarshal(headerBytes, &header); err != nil || header == nil {
+		return ""
+	}
+	alg, ok := header["alg"].(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(alg)
+}
+
 // ClassifyJWT inspects a JWT presented on an accepted (HTTP 2xx/3xx) request.
 // Never includes raw tokens or payload claims in the returned summary.
 func ClassifyJWT(rawToken string, status int) *APIVerdict {

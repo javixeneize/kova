@@ -54,9 +54,10 @@ type Sender struct {
 	token           string
 	environment     string
 	release         string
-	requestTimeout  time.Duration
-	hitsUnsupported bool
-	queue           chan *Finding
+	requestTimeout    time.Duration
+	hitsUnsupported   bool
+	cryptoUnsupported bool
+	queue             chan *Finding
 	workerStarted   bool
 	pendingFindings int
 	idleCh          chan struct{}
@@ -106,6 +107,7 @@ func (s *Sender) ConfigureWithMetadata(collector, authToken string, reqTimeout t
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.hitsUnsupported = false
+	s.cryptoUnsupported = false
 	if reqTimeout < 50*time.Millisecond {
 		reqTimeout = defaultTimeout
 	}
@@ -313,6 +315,50 @@ func (s *Sender) PostHits(service string, hits []HitEntry, timeout time.Duration
 	return nil
 }
 
+// PostCrypto sends observed runtime cryptographic assets (CBOM) to POST /api/crypto within timeout.
+func (s *Sender) PostCrypto(service string, assets []CryptoAsset, timeout time.Duration) error {
+	if len(assets) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	target := s.baseURL
+	tok := s.token
+	envTag := s.environment
+	relTag := s.release
+	unsupported := s.cryptoUnsupported
+	if timeout <= 0 {
+		timeout = s.requestTimeout
+	}
+	s.mu.Unlock()
+	if target == "" || unsupported {
+		return nil
+	}
+
+	payload := map[string]any{
+		"service":  service,
+		"language": Language,
+		"assets":   assets,
+	}
+	if envTag != "" {
+		payload["environment"] = envTag
+	}
+	if relTag != "" {
+		payload["release"] = relTag
+	}
+	_, err := s.PostJSON(target+"/api/crypto", payload, tok, timeout)
+	if err != nil {
+		var statusErr *HTTPStatusError
+		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
+			s.mu.Lock()
+			s.cryptoUnsupported = true
+			s.mu.Unlock()
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
 // Flush waits up to timeout for queued/in-flight findings and route discovery to complete.
 func (s *Sender) Flush(timeout time.Duration) {
 	if timeout < 50*time.Millisecond {
@@ -418,6 +464,7 @@ func (s *Sender) Reset() {
 	s.release = ""
 	s.requestTimeout = defaultTimeout
 	s.hitsUnsupported = false
+	s.cryptoUnsupported = false
 	for {
 		select {
 		case <-s.queue:

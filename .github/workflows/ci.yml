@@ -290,6 +290,7 @@ jobs:
               "docs/agent-node.md",
               "docs/agent-java.md",
               "docs/agent-go.md",
+              "docs/cbom.md",
               "docs/conformance.md",
               "docs/dashboard.md",
               "docs/how-it-works.md",

@@ -131,9 +131,12 @@ func Flush(timeout time.Duration) {
 	if rem := time.Until(deadline); rem > 0 {
 		ReportCoverage(rem)
 	}
+	if rem := time.Until(deadline); rem > 0 && cfg.CBOMEnabled {
+		ReportCBOM(rem)
+	}
 }
 
-// Shutdown flushes telemetry and writes SARIF output if IAST_SARIF is configured.
+// Shutdown flushes telemetry and writes SARIF / CycloneDX 1.6 CBOM outputs if configured.
 func Shutdown() {
 	Flush(3 * time.Second)
 	cfg := ActiveConfig()
@@ -142,6 +145,11 @@ func Shutdown() {
 			if err := WriteSARIF(loaded, cfg.Sarif); err != nil {
 				logDebug("failed to write SARIF %s: %v", cfg.Sarif, err)
 			}
+		}
+	}
+	if cfg.CBOMEnabled && cfg.CBOMOutput != "" && cfg.CBOMOutput != "/dev/null" {
+		if err := WriteCBOM(cfg.CBOMOutput); err != nil {
+			logDebug("failed to write CBOM %s: %v", cfg.CBOMOutput, err)
 		}
 	}
 }
@@ -283,11 +291,12 @@ func Reset() {
 	defaultPolicyPoller.Reset()
 	resetReporter()
 	resetCoverage()
+	resetCBOM()
 	resetDefaultMuxRoutes()
 	defaultSender.Reset()
 	clearEndListenersForTests()
 	started.Store(false)
-	SetConfig(Config{Enabled: true, Mode: "report", Output: "/dev/null", Quiet: true})
+	SetConfig(Config{Enabled: true, CBOMEnabled: true, Mode: "report", Output: "/dev/null", Quiet: true})
 }
 
 func clipText(s string, limit int) string {

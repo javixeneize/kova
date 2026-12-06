@@ -26,6 +26,8 @@ Environment:
   KOVA_GO_AGENT_DIR   Override path to the Kova Go agent source module (auto-detected)
   KOVA_INSTRUMENT_ALL Set to 1 to also instrument non-stdlib third-party packages
   KOVA_TOOLEXEC_DEBUG Set to 1 for verbose compile-time rewrite diagnostics
+  IAST_CBOM           Enable/disable Runtime CBOM discovery (default: 1)
+  IAST_CBOM_OUTPUT    Path to write a CycloneDX 1.6 CBOM JSON file on Shutdown()
 `
 
 func main() {

@@ -37,6 +37,8 @@ type Config struct {
 	AppPackages       []string
 	FlushOnRequest    bool
 	FlushTimeoutMS    int
+	CBOMEnabled       bool
+	CBOMOutput        string
 }
 
 // ShouldBlock reports whether a finding must be blocked. In block mode, ALL blockable exploit
@@ -233,6 +235,13 @@ func ConfigFromEnv(getenv func(string) string) Config {
 		}
 	}
 
+	rawCBOM := strings.TrimSpace(getenv("IAST_CBOM_OUTPUT"))
+	if rawCBOM != "" && rawCBOM != "/dev/null" {
+		if abs, err := filepath.Abs(rawCBOM); err == nil {
+			rawCBOM = abs
+		}
+	}
+
 	svc := strings.TrimSpace(getenv("IAST_SERVICE"))
 	if svc == "" {
 		svc = ServerlessServiceName(getenv)
@@ -276,6 +285,8 @@ func ConfigFromEnv(getenv func(string) string) Config {
 		AppPackages:       parseCSVList(getenv("IAST_APP_PACKAGES")),
 		FlushOnRequest:    parseFlagEnv(getenv("IAST_FLUSH_ON_REQUEST"), serverless),
 		FlushTimeoutMS:    flushTimeout,
+		CBOMEnabled:       parseFlagEnv(getenv("IAST_CBOM"), true),
+		CBOMOutput:        rawCBOM,
 	}
 }
 
@@ -307,6 +318,12 @@ func (c Config) Normalize() Config {
 	if c.Sarif != "" {
 		if abs, err := filepath.Abs(strings.TrimSpace(c.Sarif)); err == nil {
 			c.Sarif = abs
+		}
+	}
+	c.CBOMOutput = strings.TrimSpace(c.CBOMOutput)
+	if c.CBOMOutput != "" && c.CBOMOutput != "/dev/null" {
+		if abs, err := filepath.Abs(c.CBOMOutput); err == nil {
+			c.CBOMOutput = abs
 		}
 	}
 	c.Disabled = normalizeRuleMap(c.Disabled)
