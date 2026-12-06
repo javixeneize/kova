@@ -7,7 +7,7 @@ import (
 
 const (
 	Language     = "go"
-	AgentVersion = "0.3.0"
+	AgentVersion = "0.4.0"
 )
 
 // RuntimeVersion returns the runtime identifier sent with findings and routes (max 80 chars).
