@@ -20,6 +20,7 @@ from werkzeug.security import safe_join
 
 from . import __version__
 from .auth import COOKIE_NAME, CSRF_HEADER, DEFAULT_SESSION_TTL, DEFAULT_USERNAME, AuthManager
+from .cbom import to_cyclonedx_cbom
 from .store import InvalidFinding, Store, policy_etag
 from .webhooks import WEBHOOK_EVENTS, WEBHOOK_KINDS, WebhookDispatcher
 
@@ -77,7 +78,7 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
         if path in ("/api/auth/status", "/api/auth/login"):
             return None
         # Agent endpoints stay independently authenticated by --token (Bearer) and never require a login cookie.
-        if method == "POST" and path in ("/api/findings", "/api/routes", "/api/hits"):
+        if method == "POST" and path in ("/api/findings", "/api/routes", "/api/hits", "/api/crypto"):
             return None
         if method in ("GET", "HEAD") and path == "/api/policy":
             return None
@@ -231,6 +232,66 @@ def create_app(db_path: str = "iast.db", token: Optional[str] = None, allowed_ho
         except InvalidFinding as exc:
             return jsonify(error=str(exc)), 400
         return jsonify({"first_runs": first_runs})
+
+    @app.post("/api/crypto")
+    def ingest_crypto():
+        """Ingest observed runtime cryptographic assets for CBOM & post-quantum readiness."""
+        if token and not _has_token(request.headers.get("Authorization", ""), token):
+            return jsonify(error="missing or wrong token"), 401
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not isinstance(payload.get("assets"), list):
+            return jsonify(error="send {service, language, assets: [...]} as JSON"), 400
+        if len(payload["assets"]) > _MAX_BATCH:
+            return jsonify(error=f"at most {_MAX_BATCH} crypto assets per request"), 400
+        try:
+            result = store.ingest_crypto(
+                payload.get("service", ""),
+                payload["assets"],
+                language=payload.get("language"),
+                environment=payload.get("environment"),
+                release=payload.get("release"),
+            )
+        except InvalidFinding as exc:
+            return jsonify(error=str(exc)), 400
+        if result["stored"]:
+            pulse.beat()
+        return jsonify(result)
+
+    @app.get("/api/crypto")
+    def list_crypto():
+        limit = request.args.get("limit", 500, type=int) or 500
+        return jsonify(store.list_crypto(
+            service=request.args.get("service", ""),
+            environment=request.args.get("environment", ""),
+            risk=request.args.get("risk", ""),
+            asset_type=request.args.get("asset_type", ""),
+            primitive=request.args.get("primitive", ""),
+            q=request.args.get("q", "")[:200],
+            limit=limit,
+        ))
+
+    @app.get("/api/cbom")
+    def export_cbom():
+        """Export observed runtime cryptographic assets as a CycloneDX 1.6 CBOM JSON document."""
+        service = request.args.get("service", "")
+        data = store.list_crypto(
+            service=service,
+            environment=request.args.get("environment", ""),
+            risk=request.args.get("risk", ""),
+            asset_type=request.args.get("asset_type", ""),
+            primitive=request.args.get("primitive", ""),
+            q=request.args.get("q", "")[:200],
+            limit=2000,
+        )
+        raw_scope = service or "all"
+        scope = "".join(c if c.isalnum() or c in "._-" else "_" for c in raw_scope)[:64] or "all"
+        doc = to_cyclonedx_cbom(data["assets"], scope=raw_scope, version=__version__)
+        payload = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+        return Response(
+            payload,
+            mimetype="application/vnd.cyclonedx+json",
+            headers={"Content-Disposition": f'attachment; filename="kova-cbom-{scope}.cdx.json"'},
+        )
 
     @app.get("/api/map")
     def app_map():

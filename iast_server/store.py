@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from typing import Dict, Iterator, List, Optional, Sequence
 from urllib.parse import unquote, urlsplit
 
+from . import cbom
 from .webhooks import (
     DEFAULT_WEBHOOK_EVENTS,
     WEBHOOK_EVENTS,
@@ -81,7 +82,8 @@ _TRIAGED = ("false_positive", "accepted")  # decisions that carry over to the sa
 #  10 -> deployment environment/release tags on findings and routes, plus live runtime policies
 #  11 -> real-time webhooks and delivery history
 #  12 -> optional built-in dashboard authentication sessions
-_VERSION = 12
+#  13 -> runtime CBOM cryptographic assets inventory
+_VERSION = 13
 _SEVERITY_ORDER = "CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END"
 _STATUS_ORDER = "CASE status WHEN 'open' THEN 0 WHEN 'fixed' THEN 1 WHEN 'accepted' THEN 2 ELSE 3 END"
 _FILTERS = ("service", "severity", "rule", "kind", "status", "environment")  # columns that can be filtered on
@@ -248,6 +250,37 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_by_expiry ON sessions (expires_at);
+CREATE TABLE IF NOT EXISTS crypto_assets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fingerprint TEXT NOT NULL UNIQUE,
+    service TEXT NOT NULL,
+    language TEXT,
+    environment TEXT,
+    release TEXT,
+    asset_type TEXT NOT NULL DEFAULT 'algorithm',
+    name TEXT NOT NULL,
+    algorithm TEXT NOT NULL,
+    primitive TEXT NOT NULL,
+    mode TEXT,
+    key_bits INTEGER,
+    protocol_version TEXT,
+    cipher_suite TEXT,
+    target TEXT,
+    library TEXT,
+    api TEXT,
+    file TEXT,
+    line INTEGER NOT NULL DEFAULT 0,
+    function TEXT,
+    risk TEXT NOT NULL,
+    pqc_status TEXT NOT NULL,
+    nist_level INTEGER NOT NULL DEFAULT 0,
+    classical_bits INTEGER NOT NULL DEFAULT 0,
+    reason TEXT,
+    uses INTEGER NOT NULL DEFAULT 1,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS crypto_assets_by_service ON crypto_assets (service, risk);
 """
 
 
@@ -667,8 +700,10 @@ class Store:
             findings_removed = conn.execute("DELETE FROM findings WHERE service = ?", (service,)).rowcount
             routes_removed = conn.execute("DELETE FROM routes WHERE service = ?", (service,)).rowcount
             policy_removed = conn.execute("DELETE FROM policies WHERE service = ?", (service,)).rowcount
+            crypto_removed = conn.execute("DELETE FROM crypto_assets WHERE service = ?", (service,)).rowcount
         return {"service": service, "findings_deleted": findings_removed, "events_deleted": events_removed,
-                "routes_deleted": routes_removed, "policy_deleted": policy_removed > 0}
+                "routes_deleted": routes_removed, "policy_deleted": policy_removed > 0,
+                "crypto_deleted": crypto_removed}
 
     def ingest_routes(self, service: str, framework: str, items: Sequence[dict],
                       language: Optional[str] = None, environment: Optional[str] = None,
@@ -1425,6 +1460,204 @@ class Store:
     def delete_session(self, token_hash: str) -> bool:
         with self._write_tx() as conn:
             return conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,)).rowcount > 0
+
+    def ingest_crypto(self, service: str, assets: Sequence[dict], language: Optional[str] = None,
+                      environment: Optional[str] = None, release: Optional[str] = None) -> dict:
+        """Upsert runtime cryptographic assets observed by an agent for CBOM & PQC posture."""
+        svc = (_text(service, 120) or "").strip()
+        if not svc:
+            raise InvalidFinding("service is required")
+        lang = _language(language)
+        env = _environment(environment)
+        rel = _release(release)
+        now = _now()
+        rows = []
+        rejected = 0
+        for raw in assets[:1000]:
+            if not isinstance(raw, dict):
+                rejected += 1
+                continue
+            raw_alg = (_text(raw.get("algorithm") or raw.get("cipher_suite") or raw.get("name"), 120) or "").strip()
+            if not raw_alg:
+                rejected += 1
+                continue
+            raw_type = (_text(raw.get("asset_type"), 20) or "algorithm").strip().lower()
+            asset_type = raw_type if raw_type in cbom.CRYPTO_ASSET_TYPES else "algorithm"
+            alg = cbom.canonical_algorithm(raw_alg)
+            mode = cbom.infer_mode(alg, _text(raw.get("mode"), 32))
+            primitive = cbom.infer_primitive(asset_type, alg, mode, _text(raw.get("primitive"), 32))
+            if primitive == "tls":
+                asset_type = "protocol"
+            try:
+                raw_bits = int(raw.get("key_bits")) if raw.get("key_bits") is not None else None
+            except (TypeError, ValueError):
+                raw_bits = None
+            key_bits = cbom.infer_key_bits(alg, primitive, raw_bits)
+            proto_ver = cbom._normalize_tls_version(_text(raw.get("protocol_version"), 32), alg) if asset_type == "protocol" else None
+            cipher_suite = (_text(raw.get("cipher_suite"), 120) or (alg if asset_type == "protocol" else None))
+            name = (_text(raw.get("name"), 120) or "").strip()
+            if not name:
+                name = f"TLSv{proto_ver}" if (asset_type == "protocol" and proto_ver) else alg
+            target = (_text(raw.get("target"), 200) or "").strip() or None
+            library = (_text(raw.get("library"), 80) or "").strip() or None
+            api = (_text(raw.get("api"), 120) or "").strip() or None
+            file_path = (_text(raw.get("file"), 500) or "").strip() or None
+            try:
+                line = max(0, int(raw.get("line") or 0))
+            except (TypeError, ValueError):
+                line = 0
+            function = (_text(raw.get("function"), 200) or "").strip() or None
+            try:
+                uses = max(1, min(int(raw.get("uses") or 1), 1_000_000))
+            except (TypeError, ValueError):
+                uses = 1
+
+            verdict = cbom.classify_crypto(
+                asset_type=asset_type,
+                algorithm=alg,
+                primitive=primitive,
+                mode=mode,
+                key_bits=key_bits,
+                protocol_version=proto_ver,
+                cipher_suite=cipher_suite,
+            )
+            fp_parts = [
+                svc, asset_type, alg, primitive, mode or "", str(key_bits or 0),
+                proto_ver or "", cipher_suite or "", target or "", library or "",
+                file_path or "", str(line), function or "",
+            ]
+            fp = hashlib.sha256("|".join(fp_parts).encode("utf-8")).hexdigest()
+            rows.append((
+                fp, svc, lang, env, rel, asset_type, name, alg, primitive, mode, key_bits,
+                proto_ver, cipher_suite, target, library, api, file_path, line, function,
+                verdict["risk"], verdict["pqc_status"], verdict["nist_level"],
+                verdict["classical_bits"], verdict["reason"], uses, now, now,
+            ))
+
+        if not rows:
+            return {"stored": 0, "new": 0, "updated": 0, "rejected": rejected}
+
+        new_count = 0
+        updated_count = 0
+        with self._write_tx() as conn:
+            for item in rows:
+                exists = conn.execute("SELECT id FROM crypto_assets WHERE fingerprint = ?", (item[0],)).fetchone()
+                if exists is None:
+                    new_count += 1
+                else:
+                    updated_count += 1
+                conn.execute(
+                    """INSERT INTO crypto_assets (
+                           fingerprint, service, language, environment, release,
+                           asset_type, name, algorithm, primitive, mode, key_bits,
+                           protocol_version, cipher_suite, target, library, api,
+                           file, line, function, risk, pqc_status, nist_level,
+                           classical_bits, reason, uses, first_seen, last_seen
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(fingerprint) DO UPDATE SET
+                           uses = crypto_assets.uses + excluded.uses,
+                           last_seen = excluded.last_seen,
+                           language = COALESCE(excluded.language, crypto_assets.language),
+                           environment = COALESCE(excluded.environment, crypto_assets.environment),
+                           release = COALESCE(excluded.release, crypto_assets.release),
+                           api = COALESCE(excluded.api, crypto_assets.api),
+                           risk = excluded.risk,
+                           pqc_status = excluded.pqc_status,
+                           nist_level = excluded.nist_level,
+                           classical_bits = excluded.classical_bits,
+                           reason = excluded.reason""",
+                    item,
+                )
+        return {"stored": new_count + updated_count, "new": new_count, "updated": updated_count, "rejected": rejected}
+
+    def list_crypto(self, service: str = "", environment: str = "", risk: str = "",
+                    asset_type: str = "", primitive: str = "", q: str = "", limit: int = 500) -> dict:
+        """Return observed runtime crypto assets + PQC readiness summary."""
+        where: List[str] = []
+        params: list = []
+        if service:
+            where.append("service = ?")
+            params.append(service)
+        if environment:
+            where.append("environment = ?")
+            params.append(environment.strip().lower())
+        if risk in cbom.CRYPTO_RISKS:
+            where.append("risk = ?")
+            params.append(risk)
+        if asset_type in cbom.CRYPTO_ASSET_TYPES:
+            where.append("asset_type = ?")
+            params.append(asset_type)
+        if primitive in cbom.CRYPTO_PRIMITIVES:
+            where.append("primitive = ?")
+            params.append(primitive)
+        if q:
+            pat = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            where.append(
+                "(algorithm LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\' OR cipher_suite LIKE ? ESCAPE '\\'"
+                " OR library LIKE ? ESCAPE '\\' OR file LIKE ? ESCAPE '\\' OR function LIKE ? ESCAPE '\\'"
+                " OR target LIKE ? ESCAPE '\\' OR service LIKE ? ESCAPE '\\')"
+            )
+            params += [pat] * 8
+
+        risk_order = "CASE risk WHEN 'weak' THEN 0 WHEN 'quantum-vulnerable' THEN 1 ELSE 2 END"
+        sql = "SELECT * FROM crypto_assets"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += f" ORDER BY {risk_order}, uses DESC, algorithm ASC LIMIT ?"
+        max_rows = max(1, min(int(limit or 500), 2000))
+
+        # Summary reflects the current scope (service + environment) regardless of risk/search chip filters.
+        scope_where: List[str] = []
+        scope_params: list = []
+        if service:
+            scope_where.append("service = ?")
+            scope_params.append(service)
+        if environment:
+            scope_where.append("environment = ?")
+            scope_params.append(environment.strip().lower())
+        scope_sql = (" WHERE " + " AND ".join(scope_where)) if scope_where else ""
+
+        with self._db() as conn:
+            rows = conn.execute(sql, [*params, max_rows]).fetchall()
+            all_scope = conn.execute(
+                f"SELECT risk, primitive, service, environment FROM crypto_assets{scope_sql}",
+                scope_params,
+            ).fetchall()
+
+        assets = []
+        for r in rows:
+            item = dict(r)
+            item.pop("fingerprint", None)
+            assets.append(item)
+
+        counts = {"weak": 0, "quantum-vulnerable": 0, "quantum-safe": 0}
+        by_primitive: Dict[str, int] = {}
+        svc_set = set()
+        env_set = set()
+        for r in all_scope:
+            if r["risk"] in counts:
+                counts[r["risk"]] += 1
+            by_primitive[r["primitive"]] = by_primitive.get(r["primitive"], 0) + 1
+            if r["service"]:
+                svc_set.add(r["service"])
+            if r["environment"]:
+                env_set.add(r["environment"])
+
+        total = len(all_scope)
+        pqc_ready_pct = round((counts["quantum-safe"] / total) * 100) if total else 100
+        return {
+            "assets": assets,
+            "summary": {
+                "total": total,
+                "weak": counts["weak"],
+                "quantum_vulnerable": counts["quantum-vulnerable"],
+                "quantum_safe": counts["quantum-safe"],
+                "pqc_ready_pct": pqc_ready_pct,
+                "by_primitive": by_primitive,
+            },
+            "services": sorted(svc_set),
+            "environments": sorted(env_set),
+        }
 
     def backlog(self, service: str = "", now: Optional[float] = None, window_key: str = "30d") -> dict:
         """Open vulnerabilities by severity at the end of each time bucket: the backlog, which stays

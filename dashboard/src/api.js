@@ -148,6 +148,19 @@ export function exportUrl(format, filters) {
   return `/api/export?${params}`
 }
 
+export function getCrypto(filters = {}) {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value)
+  return request(`/api/crypto?${params}`)
+}
+
+export function cbomExportUrl(filters = {}) {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value)
+  const qs = params.toString()
+  return qs ? `/api/cbom?${qs}` : '/api/cbom'
+}
+
 export function getEvents(service, limit = 40, since = 0) {
   const params = new URLSearchParams({ limit })
   if (service) params.set('service', service)
