@@ -184,6 +184,8 @@ inventory across the whole fleet or the selected application: PQC readiness scor
 with source location (`file:line`), cipher suites, negotiated TLS targets, invocation counts, and
 one-click **Export CycloneDX 1.6 CBOM** (`.cdx.json`). See [docs/cbom.md](cbom.md).
 
+![Runtime CBOM and PQC readiness](images/cbom.png)
+
 **Protection.** Live hot-reload policy editor (available both globally across all apps via the
 `*` default policy and per-application as an override). Changes take effect automatically on every
 connected Python, Node.js, Java, and Go agent (default poll interval: 30 s) **without restarting**:
