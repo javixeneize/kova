@@ -108,6 +108,8 @@ curl -o weak-only.cdx.json "http://localhost:8800/api/cbom?risk=weak"
 Open the **Crypto** tab in the Kova dashboard (both fleet-wide under **All applications** and
 inside any single app) to inspect:
 
+![Runtime CBOM and PQC readiness in the Kova dashboard](images/cbom.png)
+
 - **PQC Readiness score** & breakdown cards (*Weak / Broken*, *Quantum-vulnerable*, *Quantum-safe*, *TLS protocols*)
 - **Filterable runtime inventory** by risk tier, asset type (`algorithm` / `protocol`), primitive family (`hash`, `ae`, `block-cipher`, `mac`, `kdf`, `pke`, `signature`, `tls`), and free-text search across algorithms, cipher suites, peer targets, libraries, and source paths
 - **One-click CycloneDX 1.6 download** (`Export CycloneDX 1.6 CBOM`) respecting your active service/environment/risk filters

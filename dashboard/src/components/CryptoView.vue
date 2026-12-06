@@ -365,13 +365,13 @@ function locationText(asset) {
         <table class="w-full text-left text-sm">
           <thead class="border-b border-line bg-surface-2 text-xs text-ink-2">
             <tr>
-              <th class="py-2.5 pl-5 pr-3 font-medium">Posture</th>
-              <th class="px-3 py-2.5 font-medium">Algorithm / Protocol</th>
-              <th class="px-3 py-2.5 font-medium">Primitive &amp; Details</th>
-              <th v-if="!isAppScope" class="px-3 py-2.5 font-medium">Application</th>
-              <th class="px-3 py-2.5 font-medium">Code Location</th>
-              <th class="px-3 py-2.5 text-right font-medium">Uses</th>
-              <th class="py-2.5 pl-3 pr-5 text-right font-medium">Last seen</th>
+              <th class="whitespace-nowrap py-2.5 pl-4 pr-2.5 font-medium">Posture</th>
+              <th class="px-2.5 py-2.5 font-medium">Algorithm / Protocol</th>
+              <th class="px-2.5 py-2.5 font-medium">Primitive &amp; Details</th>
+              <th v-if="!isAppScope" class="whitespace-nowrap px-2.5 py-2.5 font-medium">Application</th>
+              <th class="px-2.5 py-2.5 font-medium">Code Location</th>
+              <th class="whitespace-nowrap px-2.5 py-2.5 text-right font-medium">Uses</th>
+              <th class="whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right font-medium">Last seen</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-line">
@@ -380,7 +380,7 @@ function locationText(asset) {
                 class="cursor-pointer transition hover:bg-surface-2/70"
                 @click="expandedId = expandedId === asset.id ? null : asset.id"
               >
-                <td class="whitespace-nowrap py-3 pl-5 pr-3">
+                <td class="whitespace-nowrap py-2.5 pl-4 pr-2.5">
                   <div class="flex items-center gap-1.5">
                     <span
                       class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
@@ -396,39 +396,39 @@ function locationText(asset) {
                     >L{{ asset.nist_level }}</span>
                   </div>
                 </td>
-                <td class="px-3 py-3">
-                  <p class="font-mono text-xs font-semibold text-ink">{{ asset.name }}</p>
-                  <p v-if="asset.cipher_suite && asset.cipher_suite !== asset.name" class="max-w-xs truncate font-mono text-[11px] text-ink-2" :title="asset.cipher_suite">
+                <td class="max-w-[220px] px-2.5 py-2.5">
+                  <p class="truncate font-mono text-xs font-semibold text-ink" :title="asset.name">{{ asset.name }}</p>
+                  <p v-if="asset.cipher_suite && asset.cipher_suite !== asset.name" class="truncate font-mono text-[11px] text-ink-2" :title="asset.cipher_suite">
                     {{ asset.cipher_suite }}
                   </p>
-                  <p v-if="asset.target" class="font-mono text-[11px] text-muted">→ {{ asset.target }}</p>
+                  <p v-if="asset.target" class="truncate font-mono text-[11px] text-muted" :title="asset.target">→ {{ asset.target }}</p>
                 </td>
-                <td class="px-3 py-3">
-                  <div class="flex flex-wrap items-center gap-1.5">
+                <td class="max-w-[220px] px-2.5 py-2.5">
+                  <div class="flex flex-wrap items-center gap-1">
                     <span class="tag">{{ primitiveLabel(asset.primitive) }}</span>
                     <span v-if="asset.key_bits" class="tag font-mono">{{ asset.key_bits }}-bit</span>
                     <span v-if="asset.mode" class="tag font-mono uppercase">{{ asset.mode }}</span>
                   </div>
-                  <p v-if="asset.library || asset.api" class="mt-1 font-mono text-[11px] text-muted">
+                  <p v-if="asset.library || asset.api" class="mt-1 truncate font-mono text-[11px] text-muted" :title="[asset.library, asset.api].filter(Boolean).join(' · ')">
                     {{ [asset.library, asset.api].filter(Boolean).join(' · ') }}
                   </p>
                 </td>
-                <td v-if="!isAppScope" class="whitespace-nowrap px-3 py-3 text-xs">
+                <td v-if="!isAppScope" class="whitespace-nowrap px-2.5 py-2.5 text-xs">
                   <span class="font-medium">{{ asset.service }}</span>
                   <span v-if="asset.environment" class="ml-1.5 tag">{{ asset.environment }}</span>
                 </td>
-                <td class="max-w-xs px-3 py-3">
+                <td class="max-w-[220px] px-2.5 py-2.5">
                   <p class="truncate font-mono text-xs text-ink-2" :title="locationText(asset)">
                     {{ locationText(asset) }}
                   </p>
-                  <p v-if="asset.function" class="truncate font-mono text-[11px] text-muted">
+                  <p v-if="asset.function" class="truncate font-mono text-[11px] text-muted" :title="asset.function">
                     {{ asset.function }}
                   </p>
                 </td>
-                <td class="whitespace-nowrap px-3 py-3 text-right font-mono text-xs tabular-nums text-ink-2">
+                <td class="whitespace-nowrap px-2.5 py-2.5 text-right font-mono text-xs tabular-nums text-ink-2">
                   {{ compact(asset.uses) }}
                 </td>
-                <td class="whitespace-nowrap py-3 pl-3 pr-5 text-right text-xs text-ink-2" :title="exactDate(asset.last_seen)">
+                <td class="whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right text-xs text-ink-2" :title="exactDate(asset.last_seen)">
                   {{ ago(asset.last_seen, now) }}
                 </td>
               </tr>

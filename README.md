@@ -134,6 +134,9 @@ export IAST_MODE="report"                       # "report" (IAST) or "block" (IA
     <td width="50%"><img src="docs/images/endpoints.png" alt="Endpoint coverage table"><br><sub><b>Endpoint coverage:</b> discovered routes, hit counts, and unexercised blind spots.</sub></td>
     <td width="50%"><img src="docs/images/map.png" alt="Attack surface map"><br><sub><b>Attack surface map:</b> interactive endpoint-to-sink graph with SVG export.</sub></td>
   </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/images/cbom.png" alt="Runtime CBOM and Post-Quantum Cryptography (PQC) readiness dashboard" width="900"><br><sub><b>Runtime CBOM (CycloneDX 1.6):</b> live algorithms, key sizes, JWT algs, negotiated TLS cipher suites, and PQC readiness across Java, Node.js, Python &amp; Go.</sub></td>
+  </tr>
 </table>
 
 Views, **Runtime CBOM (CycloneDX 1.6)** & PQC readiness, live hot-reload policies, **real-time webhooks** (Slack, Discord, Microsoft Teams, HMAC-SHA256 generic), exports (CSV/JSON/SARIF/CBOM), security hardening, and REST/SSE API: **[docs/dashboard.md](docs/dashboard.md)** & **[docs/cbom.md](docs/cbom.md)**.
