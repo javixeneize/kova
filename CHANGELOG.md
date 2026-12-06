@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-06
+
 ### Added
 - **Runtime CBOM (Cryptography Bill of Materials — CycloneDX 1.6) & Post-Quantum (PQC) readiness across all 4 agents, collector, and dashboard**:
   - **Collector & Dashboard (`kova-server`)**: canonical `POST /api/crypto` protocol schema (`spec/protocol/crypto.schema.json`), pure-stdlib PQC & weak-crypto classifier (`weak` / `quantum-vulnerable` / `quantum-safe`, NIST quantum security level `0`–`5`, NIST/ISO OIDs), SQLite schema v13 `crypto_assets` persistence with fingerprint deduplication, `GET /api/crypto` & `GET /api/cbom` (`application/vnd.cyclonedx+json`) endpoints, and a new **Crypto** tab in the Vue 3 dashboard with PQC readiness KPIs, risk/primitive/type filters, source attribution, and one-click CycloneDX 1.6 download.
