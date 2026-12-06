@@ -183,6 +183,11 @@ def _jwt(ctx: RequestContext, status: int, location, blockable: bool,
                 if "eyJ" in src.value and src.value.count(".") >= 2:
                     candidates.append((src, src.value))
     for src, raw in candidates:
+        alg = api_security.extract_jwt_algorithm(raw)
+        if alg:
+            from .. import cbom
+
+            cbom.record_jwt(alg, location=location)
         verdict = api_security.classify_jwt(raw, status)
         if verdict is None:
             continue

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import signal
 import subprocess
@@ -25,6 +26,10 @@ def run_main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--output", default=os.environ.get("IAST_OUTPUT", "iast-findings.jsonl"),
                         help="JSON lines file for the findings (default: iast-findings.jsonl)")
     parser.add_argument("--sarif", help="SARIF file written when the command ends (default: next to --output)")
+    parser.add_argument("--cbom", default=os.environ.get("IAST_CBOM_OUTPUT"),
+                        help="CycloneDX 1.6 CBOM JSON file written when the command ends")
+    parser.add_argument("--no-cbom", action="store_true",
+                        help="disable runtime cryptographic asset discovery (CBOM)")
     parser.add_argument("--service", default=os.environ.get("IAST_SERVICE"), help="app name in the findings")
     parser.add_argument("--collector", default=os.environ.get("IAST_COLLECTOR"),
                         help="URL of kova-server, e.g. http://localhost:8800: findings are sent there as they happen")
@@ -51,13 +56,22 @@ def run_main(argv: Optional[List[str]] = None) -> int:
 
     output = os.path.abspath((args.output or "").strip() or "iast-findings.jsonl")
     sarif_path = os.path.abspath(args.sarif) if args.sarif else os.path.splitext(output)[0] + ".sarif"
+    cbom_path = os.path.abspath(args.cbom) if (args.cbom and not args.no_cbom) else ""
     kept = os.path.isfile(output) or not os.path.exists(output)  # not /dev/null or another device
     if not args.append and os.path.isfile(output):
         os.remove(output)
+    if cbom_path and os.path.isfile(cbom_path):
+        os.remove(cbom_path)
 
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(p for p in (BOOTSTRAP, env.get("PYTHONPATH")) if p)
     env.update(IAST_ENABLED="1", IAST_MODE=args.mode, IAST_OUTPUT=output, IAST_LAUNCHER="1")
+    if args.no_cbom:
+        env["IAST_CBOM"] = "0"
+        env.pop("IAST_CBOM_OUTPUT", None)
+    elif cbom_path:
+        env["IAST_CBOM"] = "1"
+        env["IAST_CBOM_OUTPUT"] = cbom_path
     if args.service:
         env["IAST_SERVICE"] = args.service
     if args.collector:
@@ -94,6 +108,14 @@ def run_main(argv: Optional[List[str]] = None) -> int:
         sys.stderr.write("  " + reporter.describe(finding) + "\n")
     if args.collector and findings:
         sys.stderr.write(f"[kova] also sent to {args.collector}\n")
+    if cbom_path and os.path.isfile(cbom_path):
+        try:
+            with open(cbom_path, encoding="utf-8") as fh:
+                cbom_doc = json.load(fh)
+            count = len(cbom_doc.get("components") or [])
+        except Exception:
+            count = 0
+        sys.stderr.write(f"[kova] CBOM (CycloneDX 1.6): {reporter.short_path(cbom_path)} ({count} asset(s))\n")
 
     if args.fail_on and code == 0:
         rank = {severity: i for i, severity in enumerate(sarif.SEVERITY_ORDER)}

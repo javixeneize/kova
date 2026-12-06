@@ -213,6 +213,28 @@ def _matches_weak_secret(alg: str, signing_input: str, sig_b64: str) -> bool:
     return matched
 
 
+def extract_jwt_algorithm(raw_token: str) -> Optional[str]:
+    """Return the JWT header `alg` string from a compact JWS candidate, else None."""
+    token = extract_jwt_candidate(raw_token)
+    if token is None:
+        return None
+    h_b64 = token.split(".", 1)[0]
+    header_bytes = _b64url_decode(h_b64)
+    if not header_bytes:
+        return None
+    try:
+        header = json.loads(header_bytes.decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(header, dict):
+        return None
+    alg_raw = header.get("alg")
+    if alg_raw is None:
+        return None
+    alg = str(alg_raw).strip()
+    return alg or None
+
+
 def classify_jwt(raw_token: str, status: int) -> Optional[Tuple[str, str, str]]:
     """Inspect a JWT presented by a request when the server accepted it (HTTP 2xx/3xx).
 

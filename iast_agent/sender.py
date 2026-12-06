@@ -36,6 +36,7 @@ _thread: Optional[threading.Thread] = None
 _pid = 0
 _atexit_registered = False
 _hits_unsupported = False
+_crypto_unsupported = False
 _route_threads: List[threading.Thread] = []
 
 
@@ -77,6 +78,10 @@ def routes_endpoint(collector: str) -> str:
     return _validate_url(collector).rstrip("/") + "/api/routes"
 
 
+def crypto_endpoint(collector: str) -> str:
+    return _validate_url(collector).rstrip("/") + "/api/crypto"
+
+
 def _effective_timeout(timeout: Optional[float] = None) -> float:
     base = _request_timeout if timeout is None else float(timeout)
     return max(0.05, min(_DEFAULT_TIMEOUT, base))
@@ -84,8 +89,10 @@ def _effective_timeout(timeout: Optional[float] = None) -> float:
 
 def configure(collector: str, token: str = "", request_timeout: Optional[float] = None,
               environment: str = "", release: str = "") -> None:
-    global _url, _token, _environment, _release, _request_timeout, _atexit_registered, _hits_unsupported
+    global _url, _token, _environment, _release, _request_timeout, _atexit_registered
+    global _hits_unsupported, _crypto_unsupported
     _hits_unsupported = False
+    _crypto_unsupported = False
     if collector:
         try:
             _url = endpoint(collector)
@@ -167,6 +174,34 @@ def post_hits(service: str, hits: List[dict], timeout: Optional[float] = None) -
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             _hits_unsupported = True
+            return
+        raise
+
+
+def post_crypto(service: str, assets: List[dict], timeout: Optional[float] = None) -> None:
+    """POST observed runtime cryptographic assets (CBOM) to the collector. Older collectors (404)
+    are not asked again."""
+    global _crypto_unsupported
+    if not _url or not assets or _crypto_unsupported:
+        return
+    target = _url[: -len("/api/findings")] + "/api/crypto" if _url.endswith("/api/findings") else _url
+    headers = {"Content-Type": "application/json"}
+    if _token:
+        headers["Authorization"] = f"Bearer {_token}"
+    payload: dict = {"service": service, "language": identity.LANGUAGE, "assets": assets}
+    if _environment:
+        payload["environment"] = _environment
+    if _release:
+        payload["release"] = _release
+    data = json.dumps(payload, default=str).encode("utf-8")
+    req = urllib.request.Request(target, data=data, headers=headers, method="POST")
+    try:
+        with guard():
+            with _make_opener().open(req, timeout=_effective_timeout(timeout)) as resp:
+                resp.read(_MAX_RESPONSE_BYTES)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            _crypto_unsupported = True
             return
         raise
 
@@ -257,7 +292,8 @@ def _work(q: "queue.Queue[dict]") -> None:
 
 def reset() -> None:
     """Clear sender configuration and pending state (primarily for tests)."""
-    global _url, _token, _environment, _release, _request_timeout, _hits_unsupported, _pending_findings, _route_threads
+    global _url, _token, _environment, _release, _request_timeout
+    global _hits_unsupported, _crypto_unsupported, _pending_findings, _route_threads
     with _idle_cond:
         _url = None
         _token = ""
@@ -265,6 +301,7 @@ def reset() -> None:
         _release = ""
         _request_timeout = _DEFAULT_TIMEOUT
         _hits_unsupported = False
+        _crypto_unsupported = False
         _route_threads = []
         while True:
             try:
